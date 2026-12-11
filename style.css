@@ -1748,18 +1748,19 @@ body {
 .spill-metrics-container {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
-  gap: 5px;
+  gap: 4px;
 }
 
 .spill-metric-card {
-  padding: 6px 4px;
+  padding: 4px 2px;
   border-radius: var(--radius-sm);
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 1px;
   text-align: center;
   background: rgba(15, 23, 42, 0.7);
   border: 1px solid rgba(255, 255, 255, 0.08);
+  min-width: 0;
 }
 
 .spill-metric-card.alert-red {
@@ -1781,46 +1782,52 @@ body {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 4px;
+  gap: 3px;
+  white-space: nowrap;
 }
 
 .metric-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  flex-shrink: 0;
 }
 
 .metric-dot.red-pulse {
-  background: #ef4444;
-  box-shadow: 0 0 6px #ef4444;
+  background: #991b1b;
+  border: 1px solid #ef4444;
 }
 
 .metric-dot.orange-pulse {
-  background: #f97316;
-  box-shadow: 0 0 6px #f97316;
+  background: #c2410c;
+  border: 1px solid #f97316;
 }
 
 .metric-dot.yellow-pulse {
-  background: #eab308;
-  box-shadow: 0 0 6px #eab308;
+  background: #a16207;
+  border: 1px solid #eab308;
 }
 
 .metric-label {
-  font-size: 0.58rem;
+  font-size: 0.56rem;
   color: #cbd5e1;
-  line-height: 1.2;
+  line-height: 1.1;
+  white-space: nowrap;
 }
 
 .metric-value {
-  font-size: 0.8rem;
+  font-size: 0.72rem;
   font-weight: 700;
   color: #f8fafc;
+  line-height: 1.15;
+  white-space: nowrap;
 }
 
 .metric-sub {
-  font-size: 0.56rem;
+  font-size: 0.52rem;
   color: #94a3b8;
-  line-height: 1.2;
+  line-height: 1.1;
+  white-space: nowrap;
 }
 
 .spill-status-box {
