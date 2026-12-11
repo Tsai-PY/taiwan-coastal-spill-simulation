@@ -1402,9 +1402,17 @@ body {
   font-size: 0.68rem;
 }
 
+/* 2. 原油外洩規模區塊：淡咖啡色背景 */
+.spill-volume-section {
+  background: linear-gradient(135deg, #efe4d6, #e2ccb5);
+  border: 1.5px solid #c4a484;
+  border-radius: var(--radius-md);
+  padding: 6px 8px;
+}
+
 .spill-section-label.spill-volume-label {
-  color: #fde047;
-  font-size: 0.68rem;
+  color: #4a2c18;
+  font-size: 0.65rem;
   font-weight: 700;
   white-space: nowrap;
   letter-spacing: -0.2px;
@@ -1610,27 +1618,28 @@ body {
 
 .spill-oiltype-btn {
   padding: 3px 4px;
-  background: rgba(30, 41, 59, 0.78);
-  border: 1px solid rgba(148, 163, 184, 0.25);
+  background: rgba(255, 255, 255, 0.72);
+  border: 1px solid #c4a484;
   border-radius: var(--radius-sm);
-  color: #cbd5e1;
+  color: #5c3a21;
   font-size: 0.6rem;
-  font-weight: 600;
+  font-weight: 700;
   cursor: pointer;
   transition: all var(--transition-fast);
   white-space: nowrap;
 }
 
 .spill-oiltype-btn:hover {
-  border-color: #fbbf24;
-  color: #fef3c7;
+  border-color: #92400e;
+  background: #ffffff;
+  color: #451a03;
 }
 
 .spill-oiltype-btn.active {
-  background: rgba(245, 158, 11, 0.22);
-  border-color: #fbbf24;
-  color: #fde68a;
-  box-shadow: 0 0 8px rgba(245, 158, 11, 0.3);
+  background: #78350f;
+  border-color: #451a03;
+  color: #fef3c7;
+  box-shadow: 0 2px 6px rgba(120, 53, 15, 0.35);
 }
 
 /* 擴散物理模型選擇器 (淡綠色背景，菲式=黃色 / 拉格式=橘色) */
