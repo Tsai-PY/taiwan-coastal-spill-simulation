@@ -1459,7 +1459,7 @@ body {
 }
 
 .spill-custom-pin-card .pin-icon {
-  font-size: 0.95rem;
+  font-size: 0.82rem;
   line-height: 1;
   flex-shrink: 0;
   filter: none;
@@ -1470,12 +1470,13 @@ body {
   flex-direction: column;
   gap: 2px;
   width: 100%;
+  min-width: 0;
 }
 
 .spill-custom-pin-card .pin-text strong {
-  font-size: 0.74rem;
+  font-size: 0.66rem;
   color: #7c2d12;
-  letter-spacing: 0.1px;
+  letter-spacing: -0.2px;
   line-height: 1.25;
   white-space: nowrap;
 }
