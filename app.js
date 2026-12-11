@@ -528,7 +528,7 @@ class TaiwanTideApp {
 
     const incidentCoordsEl = document.getElementById("spill-incident-coords");
     if (incidentCoordsEl) {
-      incidentCoordsEl.textContent = `📍 當前沉沒座標：${this.spillSim.origin[0].toFixed(4)}°N, ${this.spillSim.origin[1].toFixed(4)}°E ｜ 提示：直接點擊海面或輸入精確座標均可定位！`;
+      incidentCoordsEl.textContent = `📍 當前沉沒座標：${this.spillSim.origin[0].toFixed(4)}°N, ${this.spillSim.origin[1].toFixed(4)}°E`;
     }
 
     // 初始化經緯度座標輸入欄位與事件綁定
@@ -718,10 +718,9 @@ class TaiwanTideApp {
     const incidentCoordsEl = document.getElementById("spill-incident-coords");
     if (incidentCoordsEl) {
       if (wasAdjusted) {
-        incidentCoordsEl.textContent = `⚠️ 所設座標落於陸地！系統已自動修正至鄰近外海 (${finalLat.toFixed(4)}°N, ${finalLng.toFixed(4)}°E) 並展開推演。`;
+        incidentCoordsEl.textContent = `⚠️ 座標已修正至近海：${finalLat.toFixed(4)}°N, ${finalLng.toFixed(4)}°E`;
       } else {
-        const sourceText = isManualInput ? "手動座標輸入" : "地圖點選";
-        incidentCoordsEl.textContent = `📍 沉沒座標 [${sourceText}]：${finalLat.toFixed(4)}°N, ${finalLng.toFixed(4)}°E ｜ 提示：直接點擊海面或輸入座標可隨時變更！`;
+        incidentCoordsEl.textContent = `📍 當前沉沒座標：${finalLat.toFixed(4)}°N, ${finalLng.toFixed(4)}°E`;
       }
     }
 
