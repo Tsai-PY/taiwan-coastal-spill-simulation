@@ -1591,47 +1591,70 @@ body {
 }
 
 .spill-vol-btn {
-  padding: 5px 4px;
-  background: rgba(30, 41, 59, 0.75);
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  padding: 2px 2px;
   border-radius: var(--radius-sm);
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 2px;
+  justify-content: center;
+  gap: 0;
   cursor: pointer;
   transition: all var(--transition-fast);
+  border: 1.5px solid transparent;
 }
 
 .spill-vol-btn .vol-label {
-  font-size: 0.68rem;
-  color: #94a3b8;
+  font-size: 0.62rem;
+  font-weight: 700;
+  line-height: 1.12;
 }
 
 .spill-vol-btn .vol-val {
-  font-size: 0.66rem;
+  font-size: 0.58rem;
   font-weight: 700;
-  color: #e2e8f0;
-  line-height: 1.2;
+  line-height: 1.08;
 }
 
-.spill-vol-btn:hover {
-  background: rgba(249, 115, 22, 0.18);
+/* 小型外洩：淺黃色 */
+.spill-vol-btn[data-volume="50"] {
+  background: #fef9c3;
+  border-color: #facc15;
+}
+.spill-vol-btn[data-volume="50"] .vol-label { color: #854d0e; }
+.spill-vol-btn[data-volume="50"] .vol-val { color: #713f12; }
+.spill-vol-btn[data-volume="50"]:hover,
+.spill-vol-btn[data-volume="50"].active {
+  background: #fde047;
+  border-color: #eab308;
+  box-shadow: 0 0 10px rgba(250, 204, 21, 0.55);
+}
+
+/* 中型外洩：淺橘色 */
+.spill-vol-btn[data-volume="300"] {
+  background: #ffedd5;
+  border-color: #fb923c;
+}
+.spill-vol-btn[data-volume="300"] .vol-label { color: #9a3412; }
+.spill-vol-btn[data-volume="300"] .vol-val { color: #7c2d12; }
+.spill-vol-btn[data-volume="300"]:hover,
+.spill-vol-btn[data-volume="300"].active {
+  background: #fdba74;
   border-color: #f97316;
+  box-shadow: 0 0 10px rgba(249, 115, 22, 0.55);
 }
 
-.spill-vol-btn.active {
-  background: rgba(249, 115, 22, 0.28);
-  border-color: #f97316;
-  box-shadow: 0 0 12px rgba(249, 115, 22, 0.35);
+/* 重度海難 / 大型外洩：淺紅色 */
+.spill-vol-btn[data-volume="1000"] {
+  background: #fee2e2;
+  border-color: #f87171;
 }
-
-.spill-vol-btn.active .vol-label {
-  color: #fdba74;
-}
-
-.spill-vol-btn.active .vol-val {
-  color: #ffedd5;
+.spill-vol-btn[data-volume="1000"] .vol-label { color: #991b1b; }
+.spill-vol-btn[data-volume="1000"] .vol-val { color: #7f1d1d; }
+.spill-vol-btn[data-volume="1000"]:hover,
+.spill-vol-btn[data-volume="1000"].active {
+  background: #fca5a5;
+  border-color: #ef4444;
+  box-shadow: 0 0 10px rgba(239, 68, 68, 0.55);
 }
 
 .spill-timeline-header {
