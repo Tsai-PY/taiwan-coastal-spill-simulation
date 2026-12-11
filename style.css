@@ -1382,6 +1382,15 @@ body {
   gap: 4px;
 }
 
+.spill-section-label.spill-location-label {
+  flex-wrap: nowrap;
+  gap: 4px;
+}
+
+.spill-section-label.spill-location-label > span:first-child {
+  white-space: nowrap;
+}
+
 .spill-section-label.spill-volume-label {
   color: #fde047;
   font-size: 0.68rem;
@@ -1403,9 +1412,9 @@ body {
 
 .spill-custom-pin-card {
   display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 10px;
+  flex-direction: column;
+  align-items: stretch;
+  padding: 6px 8px;
   background: linear-gradient(135deg, rgba(168, 85, 247, 0.22), rgba(15, 23, 42, 0.88));
   border: 1.5px solid rgba(168, 85, 247, 0.6);
   border-radius: var(--radius-md);
@@ -1423,23 +1432,32 @@ body {
   box-shadow: 0 0 20px rgba(168, 85, 247, 0.6);
 }
 
+.spill-custom-pin-card .pin-title-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
 .spill-custom-pin-card .pin-icon {
-  font-size: 1.3rem;
+  font-size: 0.95rem;
+  line-height: 1;
   flex-shrink: 0;
-  filter: drop-shadow(0 0 8px #a855f7);
+  filter: drop-shadow(0 0 6px #a855f7);
 }
 
 .spill-custom-pin-card .pin-text {
   display: flex;
   flex-direction: column;
   gap: 2px;
+  width: 100%;
 }
 
 .spill-custom-pin-card .pin-text strong {
   font-size: 0.78rem;
   color: #f3e8ff;
-  letter-spacing: 0.2px;
-  line-height: 1.4;
+  letter-spacing: 0.1px;
+  line-height: 1.25;
+  white-space: nowrap;
 }
 
 .spill-custom-pin-card .pin-text .pin-desc {
@@ -1448,30 +1466,28 @@ body {
   line-height: 1.25;
 }
 
-.spill-custom-pin-card .pin-text .pin-status-tag,
 .pin-status-tag {
   display: inline-block;
-  vertical-align: middle;
-  margin-left: 3px;
-  font-size: 0.6rem;
+  font-size: 0.56rem;
   font-weight: 600;
   color: #d8b4fe;
-  background: rgba(168, 85, 247, 0.22);
+  background: rgba(168, 85, 247, 0.2);
   border: 1px solid rgba(192, 132, 252, 0.45);
-  padding: 0 5px;
-  line-height: 1.35;
+  padding: 1px 5px;
+  line-height: 1.25;
   border-radius: var(--radius-full);
   white-space: nowrap;
+  flex-shrink: 0;
 }
 
-/* 經緯度精確座標手動輸入列 */
+/* 經緯度精確座標手動輸入列 (淡藍色背景) */
 .spill-coords-input-group {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 6px;
   align-items: flex-end;
-  background: rgba(15, 23, 42, 0.75);
-  border: 1px solid rgba(56, 189, 248, 0.25);
+  background: linear-gradient(135deg, #e0f2fe, #bae6fd);
+  border: 1.5px solid #7dd3fc;
   border-radius: var(--radius-md);
   padding: 6px 8px;
 }
@@ -1485,8 +1501,8 @@ body {
 
 .coords-input-item label {
   font-size: 0.64rem;
-  font-weight: 600;
-  color: #94a3b8;
+  font-weight: 700;
+  color: #0369a1;
   display: flex;
   align-items: center;
   gap: 3px;
@@ -1495,10 +1511,10 @@ body {
 .coords-input-item input {
   width: 100%;
   padding: 4px 6px;
-  background: rgba(30, 41, 59, 0.85);
-  border: 1px solid rgba(255, 255, 255, 0.15);
+  background: rgba(255, 255, 255, 0.9);
+  border: 1px solid #7dd3fc;
   border-radius: var(--radius-sm);
-  color: #38bdf8;
+  color: #0c4a6e;
   font-size: 0.78rem;
   font-family: 'Courier New', Courier, monospace;
   font-weight: 700;
@@ -1507,22 +1523,22 @@ body {
 }
 
 .coords-input-item input:focus {
-  border-color: #38bdf8;
-  box-shadow: 0 0 10px rgba(56, 189, 248, 0.4);
-  background: rgba(15, 23, 42, 0.95);
-  color: #ffffff;
+  border-color: #0284c7;
+  box-shadow: 0 0 8px rgba(2, 132, 199, 0.35);
+  background: #ffffff;
+  color: #082f49;
 }
 
 .coords-input-item input::-webkit-inner-spin-button,
 .coords-input-item input::-webkit-outer-spin-button {
-  opacity: 0.4;
+  opacity: 0.6;
 }
 
 .coords-group-title {
   grid-column: 1 / -1;
   font-size: 0.72rem;
   font-weight: 700;
-  color: #7dd3fc;
+  color: #0c4a6e;
   display: flex;
   align-items: center;
   gap: 4px;
