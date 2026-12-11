@@ -560,11 +560,13 @@ class TaiwanTideApp {
       inputLat.onkeydown = (e) => {
         if (e.key === "Enter") handleApplyCoords();
       };
+      inputLat.onchange = handleApplyCoords;
     }
     if (inputLng) {
       inputLng.onkeydown = (e) => {
         if (e.key === "Enter") handleApplyCoords();
       };
+      inputLng.onchange = handleApplyCoords;
     }
 
     this.updateSpillSimulation();

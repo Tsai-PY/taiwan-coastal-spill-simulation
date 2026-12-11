@@ -1518,6 +1518,17 @@ body {
   opacity: 0.4;
 }
 
+.coords-group-title {
+  grid-column: 1 / -1;
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: #7dd3fc;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  line-height: 1.2;
+}
+
 .btn-coords-apply {
   grid-column: 1 / -1;
   height: 28px;
@@ -2410,7 +2421,18 @@ body {
     padding: 8px 10px;
   }
 
-  .btn-coords-apply {
+  .coords-group-title {
+  grid-column: 1 / -1;
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: #7dd3fc;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  line-height: 1.2;
+}
+
+.btn-coords-apply {
     grid-column: span 2;
     height: 38px;
     font-size: 0.84rem;
