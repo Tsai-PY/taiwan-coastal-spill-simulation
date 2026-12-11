@@ -1590,6 +1590,116 @@ body {
   gap: 5px;
 }
 
+/* 擴散物理模型選擇器 (菲式 / 拉格式) */
+.spill-model-label {
+  flex-wrap: nowrap;
+  gap: 4px;
+}
+
+.model-ref-tag {
+  font-size: 0.55rem;
+  font-weight: 600;
+  color: #38bdf8;
+  background: rgba(14, 165, 233, 0.16);
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  padding: 1px 5px;
+  border-radius: var(--radius-full);
+  white-space: nowrap;
+}
+
+.spill-model-grid {
+  display: grid;
+  grid-template-columns: 1fr 1.25fr;
+  gap: 5px;
+}
+
+.spill-model-btn {
+  padding: 4px 5px;
+  background: rgba(30, 41, 59, 0.8);
+  border: 1.5px solid rgba(148, 163, 184, 0.25);
+  border-radius: var(--radius-sm);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  cursor: pointer;
+  transition: all var(--transition-fast);
+  color: #cbd5e1;
+}
+
+.spill-model-btn .model-name {
+  font-size: 0.68rem;
+  font-weight: 700;
+  line-height: 1.15;
+  white-space: nowrap;
+}
+
+.spill-model-btn .model-sub {
+  font-size: 0.54rem;
+  color: #94a3b8;
+  line-height: 1.1;
+  white-space: nowrap;
+}
+
+.spill-model-btn:hover {
+  border-color: #38bdf8;
+  background: rgba(14, 165, 233, 0.18);
+}
+
+.spill-model-btn.active {
+  background: linear-gradient(135deg, rgba(14, 165, 233, 0.32), rgba(37, 99, 235, 0.35));
+  border-color: #38bdf8;
+  color: #ffffff;
+  box-shadow: 0 0 10px rgba(56, 189, 248, 0.4);
+}
+
+.spill-model-btn.active .model-sub {
+  color: #bae6fd;
+}
+
+.lagrangian-wind-bar {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  padding: 5px 7px;
+  background: rgba(14, 165, 233, 0.12);
+  border: 1px solid rgba(56, 189, 248, 0.3);
+  border-radius: var(--radius-sm);
+}
+
+.wind-input-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.wind-input-item label {
+  font-size: 0.58rem;
+  font-weight: 600;
+  color: #7dd3fc;
+  white-space: nowrap;
+}
+
+.wind-input-item input {
+  width: 100%;
+  padding: 2px 5px;
+  background: rgba(15, 23, 42, 0.85);
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  border-radius: 4px;
+  color: #e0f2fe;
+  font-size: 0.72rem;
+  font-family: 'Courier New', Courier, monospace;
+  font-weight: 700;
+  outline: none;
+}
+
+.wind-input-item input:focus {
+  border-color: #38bdf8;
+  box-shadow: 0 0 6px rgba(56, 189, 248, 0.45);
+}
+
 .spill-vol-btn {
   padding: 2px 2px;
   border-radius: var(--radius-sm);

@@ -72,6 +72,9 @@ class TaiwanTideApp {
       shipName: "近海事故遇險船舶",
       cargoDesc: "假設此海域發生船難進水沉沒，油料破裂外洩",
       preset: "custom",
+      model: "lagrangian", // 預設拉格朗日粒子追蹤 ("lagrangian" | "fay")
+      windSpeed: 8,        // 10m 海面風速 (m/s)
+      windDir: 210,        // 風吹向方位角 (°, 210°=東北季風往西南吹)
       volume: 300, // 預設 300 公噸
       hours: 6, // 經過 6 小時
       isPlaying: false,
@@ -79,6 +82,7 @@ class TaiwanTideApp {
       isDroppingPin: true // 預設常駐啟用「地圖點選沉船」模式
     };
     this.spillLayerGroup = null;
+    this.particleCanvasRenderer = null;
 
     this.init();
   }
@@ -117,6 +121,9 @@ class TaiwanTideApp {
 
     // 縮放控制項置於右上角，避免與右下角獨立應變指引及圖例面板重疊
     L.control.zoom({ position: "topright" }).addTo(this.map);
+
+    // 高效能 Canvas 渲染器 (供拉格朗日粒子群流暢繪製)
+    this.particleCanvasRenderer = L.canvas({ padding: 0.5 });
 
     // 1. 臺灣通用電子地圖 (內政部國土測繪中心 NLSC) - 臺灣官方高精度全彩地圖，穩定迅速、無任何浮水印、免 API Key
     const nlscEmapLayer = L.tileLayer("https://wmts.nlsc.gov.tw/wmts/EMAP/default/GoogleMapsCompatible/{z}/{y}/{x}", {
@@ -444,6 +451,32 @@ class TaiwanTideApp {
       customPinBtn.addEventListener("click", () => {
         this.enableCustomPinDrop();
       });
+    }
+
+    // 擴散物理模型切換按鈕 (菲式 / 拉格式)
+    document.querySelectorAll(".spill-model-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        this.setSpillModel(btn.dataset.model);
+      });
+    });
+
+    // 拉格式風場參數輸入 (風速 / 風吹向)
+    const windSpeedInput = document.getElementById("input-wind-speed");
+    const windDirInput = document.getElementById("input-wind-dir");
+    const syncWind = () => {
+      const ws = parseFloat(windSpeedInput ? windSpeedInput.value : 8);
+      const wd = parseFloat(windDirInput ? windDirInput.value : 210);
+      this.spillSim.windSpeed = isNaN(ws) ? 8 : Math.max(0, Math.min(35, ws));
+      this.spillSim.windDir = isNaN(wd) ? 210 : ((wd % 360) + 360) % 360;
+      this.updateSpillSimulation();
+    };
+    if (windSpeedInput) {
+      windSpeedInput.addEventListener("change", syncWind);
+      windSpeedInput.addEventListener("input", syncWind);
+    }
+    if (windDirInput) {
+      windDirInput.addEventListener("change", syncWind);
+      windDirInput.addEventListener("input", syncWind);
     }
 
     // 原油外洩規模按鈕
@@ -1213,8 +1246,285 @@ class TaiwanTideApp {
     };
   }
 
+  setSpillModel(model) {
+    this.spillSim.model = model === "fay" ? "fay" : "lagrangian";
+    document.querySelectorAll(".spill-model-btn").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.model === this.spillSim.model);
+    });
+
+    const windBar = document.getElementById("lagrangian-wind-bar");
+    if (windBar) {
+      windBar.style.display = this.spillSim.model === "lagrangian" ? "grid" : "none";
+    }
+
+    const subtitleEl = document.getElementById("spill-model-subtitle");
+    if (subtitleEl) {
+      subtitleEl.innerHTML = this.spillSim.model === "lagrangian"
+        ? "依海流現況標示預估擴散範圍與方向<br>｜ 拉格朗日粒子追蹤 (風/潮/Stokes/科氏力)"
+        : "依海流現況標示預估擴散範圍與方向<br>｜ 菲氏擴散模型 (初期重力-慣性擴展)";
+    }
+
+    const refTag = document.getElementById("model-ref-tag");
+    if (refTag) {
+      refTag.textContent = this.spillSim.model === "lagrangian"
+        ? "OpenDrift / GNOME"
+        : "Fay (1971) 初期擴展";
+    }
+
+    this.updateSpillSimulation();
+  }
+
   /**
-   * 核心海污模擬推算與視覺化更新渲染 (依海流現況標示預估擴散範圍與方向)
+   * 決定性偽隨機數產生器 (Mulberry32) 與常態分佈亂數 (Box-Muller)
+   */
+  mulberry32(seed) {
+    let a = seed >>> 0;
+    return function() {
+      a |= 0;
+      a = (a + 0x6D2B79F5) | 0;
+      let t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  randGaussian(rng) {
+    const u1 = Math.max(1e-7, rng());
+    const u2 = rng();
+    return Math.sqrt(-2.0 * Math.log(u1)) * Math.cos(2.0 * Math.PI * u2);
+  }
+
+  /**
+   * 計算二維點雲之凸包多邊形 (Andrew's Monotone Chain)
+   */
+  computeConvexHull(pts) {
+    if (!pts || pts.length < 3) return pts || [];
+    const sorted = pts.slice().sort((a, b) => (a[1] === b[1] ? a[0] - b[0] : a[1] - b[1]));
+    const cross = (o, a, b) => (a[1] - o[1]) * (b[0] - o[0]) - (a[0] - o[0]) * (b[1] - o[1]);
+    const lower = [];
+    for (let i = 0; i < sorted.length; i++) {
+      while (lower.length >= 2 && cross(lower[lower.length - 2], lower[lower.length - 1], sorted[i]) <= 0) {
+        lower.pop();
+      }
+      lower.push(sorted[i]);
+    }
+    const upper = [];
+    for (let i = sorted.length - 1; i >= 0; i--) {
+      while (upper.length >= 2 && cross(upper[upper.length - 2], upper[upper.length - 1], sorted[i]) <= 0) {
+        upper.pop();
+      }
+      upper.push(sorted[i]);
+    }
+    upper.pop();
+    lower.pop();
+    return lower.concat(upper);
+  }
+
+  /**
+   * 拉格朗日粒子追蹤核心求解器 (Lagrangian Particle Tracking)
+   * 參考 OpenDrift / GNOME / OilMap：
+   * 每一油滴粒子同時受 1) 海流餘流與半日潮橢圓潮流 2) 3%風漂移 + 北半球科氏力右偏 (+18°)
+   * 3) 1.5% Stokes 波浪漂流 4) 水平亂流隨機擴散 (Random Walk) 與海岸線擱淺阻截
+   */
+  runLagrangianParticleTracking(originLat, originLng, hours, volume, seaCurrent, isRising) {
+    const N = 220; // 追蹤粒子數 (Lagrangian oil parcels)
+    const dtHours = 0.5;
+    const dtSec = dtHours * 3600;
+    const steps = Math.max(1, Math.round(hours / dtHours));
+
+    const seed = Math.floor(Math.abs(originLat * 10000) * 73 + Math.abs(originLng * 10000) * 31 + volume * 13);
+    const rng = this.mulberry32(seed);
+
+    const driftAngleRad = (seaCurrent.driftAngle * Math.PI) / 180;
+    const driftSpeedMs = seaCurrent.driftSpeed * 0.5144; // 節 -> m/s
+    const windSpeed = this.spillSim.windSpeed;           // m/s
+    const windDirRad = (this.spillSim.windDir * Math.PI) / 180;
+
+    // 北半球科氏力 Ekman 表面風漂移右偏角 (+18°)
+    const coriolisDeflectionDeg = 18;
+    const windDriftRad = ((this.spillSim.windDir + coriolisDeflectionDeg) * Math.PI) / 180;
+
+    // 風漂移 (3% 經驗係數) + Stokes 波浪漂流 (1.5% 順風向)
+    const uWindE = 0.03 * windSpeed * Math.sin(windDriftRad);
+    const uWindN = 0.03 * windSpeed * Math.cos(windDriftRad);
+    const uStokesE = 0.015 * windSpeed * Math.sin(windDirRad);
+    const uStokesN = 0.015 * windSpeed * Math.cos(windDirRad);
+
+    // 水平亂流擴散係數 Kh (m²/s)
+    const s_v = Math.pow(volume / 300, 0.333);
+    const Kh = 12 + 0.65 * windSpeed + 5.0 * s_v;
+    const diffSigmaM = Math.sqrt(2 * Kh * dtSec);
+
+    // 初期重力-慣性初始擴展半徑 (約 180~350 公尺)
+    const initRadiusM = 220 * s_v;
+    const cosLat0 = Math.cos((originLat * Math.PI) / 180);
+
+    const particles = [];
+    for (let i = 0; i < N; i++) {
+      const r0 = Math.sqrt(rng()) * initRadiusM;
+      const th0 = rng() * 2 * Math.PI;
+      const pLat = originLat + (r0 * Math.cos(th0)) / 111320;
+      const pLng = originLng + (r0 * Math.sin(th0)) / (111320 * cosLat0);
+      particles.push({
+        lat: pLat,
+        lng: pLng,
+        beached: false,
+        segment: null,
+        windFactor: 0.85 + rng() * 0.30 // 粒子間微幅浮力/風曳力差異
+      });
+    }
+
+    const trajectory = [[originLat, originLng]];
+    const milestonePts = {};
+    const omegaM2 = (2 * Math.PI) / 12.42; // 半日潮 M2 角頻率 (rad/hr)
+    const phase0 = isRising ? 0 : Math.PI;
+
+    for (let step = 1; step <= steps; step++) {
+      const tHr = step * dtHours;
+
+      // 海流餘流 + 半日潮橢圓旋轉潮流 (順時針科氏效應)
+      const vRes = driftSpeedMs * 0.42;
+      const vTidMaj = driftSpeedMs * 0.58 * Math.cos(omegaM2 * tHr + phase0);
+      const vTidMin = driftSpeedMs * 0.16 * Math.sin(omegaM2 * tHr + phase0);
+
+      const uCurrE = (vRes + vTidMaj) * Math.sin(driftAngleRad) + vTidMin * Math.cos(driftAngleRad);
+      const uCurrN = (vRes + vTidMaj) * Math.cos(driftAngleRad) - vTidMin * Math.sin(driftAngleRad);
+
+      let sumLat = 0, sumLng = 0, activeCnt = 0;
+
+      for (let i = 0; i < N; i++) {
+        const p = particles[i];
+        if (p.beached) continue;
+
+        const uTotalE = uCurrE + (uWindE + uStokesE) * p.windFactor;
+        const uTotalN = uCurrN + (uWindN + uStokesN) * p.windFactor;
+
+        const dxM = uTotalE * dtSec + this.randGaussian(rng) * diffSigmaM;
+        const dyM = uTotalN * dtSec + this.randGaussian(rng) * diffSigmaM;
+
+        const cosLat = Math.cos((p.lat * Math.PI) / 180);
+        const nextLat = p.lat + dyM / 111320;
+        const nextLng = p.lng + dxM / (111320 * cosLat);
+
+        // 僅在臺灣陸地包圍盒內執行海岸線幾何阻截，維持極速運算
+        if (nextLng >= 119.75 && nextLng <= 122.25 && nextLat >= 21.65 && nextLat <= 25.55) {
+          const check = this.clampRayToCoast(p.lng, p.lat, nextLng, nextLat);
+          if (check.hit) {
+            p.lat = check.lat;
+            p.lng = check.lng;
+            p.beached = true;
+            p.segment = check.segment;
+            continue;
+          }
+        }
+
+        p.lat = nextLat;
+        p.lng = nextLng;
+        sumLat += p.lat;
+        sumLng += p.lng;
+        activeCnt++;
+      }
+
+      if (step % 2 === 0 || step === steps) {
+        let cLat, cLng;
+        if (activeCnt > 0) {
+          cLat = sumLat / activeCnt;
+          cLng = sumLng / activeCnt;
+        } else {
+          // 全部粒子已擱淺：取全體平均位置
+          let aLat = 0, aLng = 0;
+          for (let i = 0; i < N; i++) { aLat += particles[i].lat; aLng += particles[i].lng; }
+          cLat = aLat / N;
+          cLng = aLng / N;
+        }
+        trajectory.push([cLat, cLng]);
+        if ([3, 6, 12, 24, 48, 72].includes(tHr) && tHr < hours) {
+          milestonePts[tHr] = [cLat, cLng];
+        }
+      }
+    }
+
+    // 統計質心、擴散面積、擱淺段與粒子分級
+    const lastCenter = trajectory[trajectory.length - 1];
+    const centerLat = lastCenter[0];
+    const centerLng = lastCenter[1];
+
+    const activeParticles = [];
+    const beachedParticles = [];
+    const touchedSegMap = new Map();
+    let maxDistNm = 0;
+
+    for (let i = 0; i < N; i++) {
+      const p = particles[i];
+      const dNm = this.getHaversineDistanceNm(originLat, originLng, p.lat, p.lng);
+      if (dNm > maxDistNm) maxDistNm = dNm;
+
+      if (p.beached) {
+        beachedParticles.push(p);
+        if (p.segment) {
+          const key = `${p.segment.p1[0].toFixed(4)},${p.segment.p1[1].toFixed(4)}`;
+          if (!touchedSegMap.has(key)) touchedSegMap.set(key, p.segment);
+        }
+      } else {
+        const dCenterKm = this.getHaversineDistanceNm(centerLat, centerLng, p.lat, p.lng) * 1.852;
+        p.dCenterKm = dCenterKm;
+        activeParticles.push(p);
+      }
+    }
+
+    // 依距核心距離分級為重度核心 (20%)、中度乳化 (35%)、輕度油光 (45%)
+    activeParticles.sort((a, b) => a.dCenterKm - b.dCenterKm);
+    const nAct = activeParticles.length;
+    activeParticles.forEach((p, idx) => {
+      const ratio = idx / Math.max(1, nAct);
+      if (ratio < 0.22) p.tier = "heavy";
+      else if (ratio < 0.58) p.tier = "mod";
+      else p.tier = "sheen";
+    });
+
+    // 由粒子空間分佈標準差估算等效涵蓋面積 (km²)
+    let varX = 0, varY = 0;
+    const refPts = nAct >= 5 ? activeParticles : particles;
+    refPts.forEach((p) => {
+      const dxKm = (p.lng - centerLng) * 111.32 * Math.cos((centerLat * Math.PI) / 180);
+      const dyKm = (p.lat - centerLat) * 111.32;
+      varX += dxKm * dxKm;
+      varY += dyKm * dyKm;
+    });
+    const sigX = Math.max(0.25, Math.sqrt(varX / Math.max(1, refPts.length)));
+    const sigY = Math.max(0.25, Math.sqrt(varY / Math.max(1, refPts.length)));
+
+    const sheenAreaKm2 = Math.PI * (2.2 * sigX) * (2.2 * sigY) * (0.65 + 0.35 * s_v);
+    const modAreaKm2 = sheenAreaKm2 * 0.36;
+    const heavyAreaKm2 = sheenAreaKm2 * 0.11;
+
+    // 合成淨漂移方向與速率 (供面板顯示)
+    const netE = driftSpeedMs * 0.42 * Math.sin(driftAngleRad) + uWindE + uStokesE;
+    const netN = driftSpeedMs * 0.42 * Math.cos(driftAngleRad) + uWindN + uStokesN;
+    const netSpeedKt = Math.sqrt(netE * netE + netN * netN) / 0.5144;
+    const netAngleDeg = Math.round(((Math.atan2(netE, netN) * 180) / Math.PI + 360) % 360);
+
+    return {
+      particles,
+      activeParticles,
+      beachedParticles,
+      touchedSegments: Array.from(touchedSegMap.values()),
+      trajectory,
+      milestonePts,
+      centerLat,
+      centerLng,
+      heavyAreaKm2,
+      modAreaKm2,
+      sheenAreaKm2,
+      maxRadiusNm: Math.max(0.2, maxDistNm),
+      netSpeedKt,
+      netAngleDeg,
+      N
+    };
+  }
+
+  /**
+   * 核心海污模擬推算與視覺化更新渲染 (支援「菲氏擴散模型」與「拉格朗日粒子追蹤」雙模型切換)
    */
   updateSpillSimulation() {
     if (!this.spillSim.isOpen || !this.spillLayerGroup) return;
@@ -1244,43 +1554,110 @@ class TaiwanTideApp {
     const seaCurrent = this.calculateSeaCurrent(originLat, originLng, isRising, nearestPort);
     const driftAngle = seaCurrent.driftAngle;
     const driftSpeed = seaCurrent.driftSpeed;
+    const isLagrangian = this.spillSim.model === "lagrangian";
 
-    // 4. 計算在經過 hours 小時後的漂移中心點 (兼顧潮汐半日潮 12.42 小時週期性振盪與沿岸餘流)
-    const residualSpeed = driftSpeed * 0.35;
-    const tidalOsc = driftSpeed * 0.65;
-    const tidalPhase = (2 * Math.PI * hours) / 12.42;
-    const netDriftNm = (residualSpeed * hours) + (tidalOsc * 1.5 * Math.sin(tidalPhase / 2));
-    const safeDriftNm = Math.max(0.15, netDriftNm);
+    // 4. 依所選物理模型運算 (拉格朗日粒子追蹤 vs 菲氏擴散定律)
+    let centerLat, centerLng;
+    let heavyAreaKm2, modAreaKm2, sheenAreaKm2, maxRadiusNm;
+    let isBeached = false;
+    let beachedTons = 0;
+    let beachedPct = 0;
+    let beachedCoastlineKm = 0;
+    let touchedSegments = [];
+    let touchedCountyNames = [];
+    let seaRemainingTons = volume;
+    let sheenMinorKm = 1.0;
+    let lagResult = null;
+    let sheenData = null, modData = null, heavyData = null;
+    let residualSpeed = driftSpeed * 0.35;
+    let tidalOsc = driftSpeed * 0.65;
+    let rad = (driftAngle * Math.PI) / 180;
+    let displayAngle = driftAngle;
+    let displaySpeed = driftSpeed;
+    let displayMechanism = seaCurrent.driftMechanism;
 
-    const rad = (driftAngle * Math.PI) / 180;
-    const dLat = (safeDriftNm * Math.cos(rad)) / 60.0;
-    const dLng = (safeDriftNm * Math.sin(rad)) / (60.0 * Math.cos(originLat * Math.PI / 180));
-    const rawCenterLat = originLat + dLat;
-    const rawCenterLng = originLng + dLng;
+    if (isLagrangian) {
+      lagResult = this.runLagrangianParticleTracking(originLat, originLng, hours, volume, seaCurrent, isRising);
+      centerLat = lagResult.centerLat;
+      centerLng = lagResult.centerLng;
+      heavyAreaKm2 = lagResult.heavyAreaKm2;
+      modAreaKm2 = lagResult.modAreaKm2;
+      sheenAreaKm2 = lagResult.sheenAreaKm2;
+      maxRadiusNm = lagResult.maxRadiusNm;
+      touchedSegments = lagResult.touchedSegments;
+      isBeached = lagResult.beachedParticles.length > 0;
+      displayAngle = lagResult.netAngleDeg;
+      displaySpeed = Number(lagResult.netSpeedKt.toFixed(1));
+      displayMechanism = `拉格朗日 ${lagResult.N} 粒子追蹤 ｜ 海流 ${driftSpeed} 節 + 風速 ${this.spillSim.windSpeed} m/s (3%風漂移 +18°科氏右偏 + 1.5% Stokes波浪漂流 + M2半日潮)`;
 
-    // 關鍵！漂移中心遇到海岸邊必須停止於海面，不可飄流到陸地上
-    const [centerLat, centerLng] = this.clampCenterToCoast(originLng, originLat, rawCenterLng, rawCenterLat);
+      const evapFrac = 0.14 * (1 - Math.exp(-0.04 * hours));
+      if (isBeached) {
+        const beachedFrac = lagResult.beachedParticles.length / lagResult.N;
+        touchedSegments.forEach((seg) => { beachedCoastlineKm += seg.lenKm; });
+        beachedCoastlineKm = Math.max(0.4, beachedCoastlineKm);
+        touchedCountyNames = Array.from(new Set(touchedSegments.map((s) => s.county).filter(Boolean)));
+        if (touchedCountyNames.length === 0) touchedCountyNames = [nearestPort.county];
 
-    // 5. 菲氏擴散定律 (Fay's Spreading Law) 多層級油膜範圍尺寸推算
-    const s_v = Math.pow(volume / 300, 0.333);
+        beachedTons = volume * beachedFrac * (1 - evapFrac * 0.4);
+        beachedPct = beachedFrac * 100;
+        seaRemainingTons = Math.max(0, volume * (1 - evapFrac) - beachedTons);
+      } else {
+        seaRemainingTons = Math.max(0, volume * (1 - evapFrac));
+      }
+      sheenMinorKm = Math.sqrt(sheenAreaKm2 / Math.PI);
+    } else {
+      // 菲氏擴散模型 (Fay's Spreading Law)：初期重力-慣性擴展估算
+      const tidalPhase = (2 * Math.PI * hours) / 12.42;
+      const netDriftNm = (residualSpeed * hours) + (tidalOsc * 1.5 * Math.sin(tidalPhase / 2));
+      const safeDriftNm = Math.max(0.15, netDriftNm);
 
-    // 重度核心區 (>1.0mm 瀝青焦油塊)
-    const heavyMajorKm = (0.35 + 0.12 * Math.pow(hours, 0.52)) * s_v;
-    const heavyMinorKm = (0.22 + 0.08 * Math.pow(hours, 0.45)) * s_v;
-    const heavyAreaKm2 = Math.PI * (heavyMajorKm / 2) * (heavyMinorKm / 2);
+      const dLat = (safeDriftNm * Math.cos(rad)) / 60.0;
+      const dLng = (safeDriftNm * Math.sin(rad)) / (60.0 * Math.cos(originLat * Math.PI / 180));
+      const rawCenterLat = originLat + dLat;
+      const rawCenterLng = originLng + dLng;
 
-    // 中度擴散帶 (0.1~1.0mm 乳化水包油混合帶)
-    const modMajorKm = (0.90 + 0.35 * Math.pow(hours, 0.62)) * s_v;
-    const modMinorKm = (0.55 + 0.20 * Math.pow(hours, 0.52)) * s_v;
-    const modAreaKm2 = Math.PI * (modMajorKm / 2) * (modMinorKm / 2);
+      // 關鍵！漂移中心遇到海岸邊必須停止於海面，不可飄流到陸地上
+      [centerLat, centerLng] = this.clampCenterToCoast(originLng, originLat, rawCenterLng, rawCenterLat);
 
-    // 輕度油光外圍 (<0.1mm 彩虹油膜前鋒)
-    const sheenMajorKm = (2.0 + 0.68 * Math.pow(hours, 0.70)) * s_v;
-    const sheenMinorKm = (1.3 + 0.40 * Math.pow(hours, 0.60)) * s_v;
-    const sheenAreaKm2 = Math.PI * (sheenMajorKm / 2) * (sheenMinorKm / 2);
+      const s_v = Math.pow(volume / 300, 0.333);
 
-    // 最遠漂移半徑 (海浬)
-    const maxRadiusNm = safeDriftNm + (sheenMajorKm / 2) / 1.852;
+      const heavyMajorKm = (0.35 + 0.12 * Math.pow(hours, 0.52)) * s_v;
+      const heavyMinorKm = (0.22 + 0.08 * Math.pow(hours, 0.45)) * s_v;
+      heavyAreaKm2 = Math.PI * (heavyMajorKm / 2) * (heavyMinorKm / 2);
+
+      const modMajorKm = (0.90 + 0.35 * Math.pow(hours, 0.62)) * s_v;
+      const modMinorKm = (0.55 + 0.20 * Math.pow(hours, 0.52)) * s_v;
+      modAreaKm2 = Math.PI * (modMajorKm / 2) * (modMinorKm / 2);
+
+      const sheenMajorKm = (2.0 + 0.68 * Math.pow(hours, 0.70)) * s_v;
+      sheenMinorKm = (1.3 + 0.40 * Math.pow(hours, 0.60)) * s_v;
+      sheenAreaKm2 = Math.PI * (sheenMajorKm / 2) * (sheenMinorKm / 2);
+
+      maxRadiusNm = safeDriftNm + (sheenMajorKm / 2) / 1.852;
+
+      sheenData = this.generateClippedSlickPolygon(centerLat, centerLng, sheenMajorKm, sheenMinorKm, driftAngle, 1.2);
+      modData = this.generateClippedSlickPolygon(centerLat, centerLng, modMajorKm, modMinorKm, driftAngle, 2.5);
+      heavyData = this.generateClippedSlickPolygon(centerLat, centerLng, heavyMajorKm, heavyMinorKm, driftAngle, 3.8);
+
+      touchedSegments = sheenData.touchedSegments;
+      isBeached = sheenData.hitCount > 0;
+
+      if (isBeached) {
+        const contactRatio = sheenData.hitCount / 72.0;
+        touchedSegments.forEach((seg) => { beachedCoastlineKm += seg.lenKm; });
+        beachedCoastlineKm = Math.max(0.6, beachedCoastlineKm);
+        touchedCountyNames = Array.from(new Set(touchedSegments.map((s) => s.county).filter(Boolean)));
+        if (touchedCountyNames.length === 0) touchedCountyNames = [nearestPort.county];
+
+        beachedTons = Math.min(volume * 0.70, volume * (0.16 + 0.48 * contactRatio) * (1 - Math.exp(-0.065 * hours)));
+        beachedPct = (beachedTons / volume) * 100;
+        const naturalLossTons = volume * 0.15 * Math.min(1, hours / 36);
+        seaRemainingTons = Math.max(0, volume - beachedTons - naturalLossTons);
+      } else {
+        const naturalLossTons = volume * 0.12 * Math.min(1, hours / 48);
+        seaRemainingTons = Math.max(0, volume - naturalLossTons);
+      }
+    }
 
     // 6. 距離最近商港之威脅警戒評估
     const distToNearestPort = this.getHaversineDistanceNm(centerLat, centerLng, nearestPort.coords[0], nearestPort.coords[1]);
@@ -1291,41 +1668,6 @@ class TaiwanTideApp {
       threatLevel = "⚠️ 高度警戒！逼近商港防波堤外海";
     } else {
       threatLevel = "中度警戒 (港外監控戒備)";
-    }
-
-    // 生成經海岸線物理阻絕裁切之油膜多邊形 (不可預估流到陸地上)
-    const sheenData = this.generateClippedSlickPolygon(centerLat, centerLng, sheenMajorKm, sheenMinorKm, driftAngle, 1.2);
-    const modData = this.generateClippedSlickPolygon(centerLat, centerLng, modMajorKm, modMinorKm, driftAngle, 2.5);
-    const heavyData = this.generateClippedSlickPolygon(centerLat, centerLng, heavyMajorKm, heavyMinorKm, driftAngle, 3.8);
-
-    // 遇到海岸邊要停止並開始累計汙染物 (海岸線阻截與油污累積推算)
-    const isBeached = sheenData.hitCount > 0;
-    let beachedTons = 0;
-    let beachedPct = 0;
-    let beachedCoastlineKm = 0;
-    let touchedCountyNames = [];
-    let seaRemainingTons = volume;
-
-    if (isBeached) {
-      const contactRatio = sheenData.hitCount / 72.0;
-      sheenData.touchedSegments.forEach((seg) => {
-        beachedCoastlineKm += seg.lenKm;
-      });
-      beachedCoastlineKm = Math.max(0.6, beachedCoastlineKm);
-
-      touchedCountyNames = Array.from(new Set(sheenData.touchedSegments.map((s) => s.county).filter(Boolean)));
-      if (touchedCountyNames.length === 0) {
-        touchedCountyNames = [nearestPort.county];
-      }
-
-      // 拍岸擱淺受污累計油量推算 (受海浪湧流推擠岸際堆積)
-      beachedTons = Math.min(volume * 0.70, volume * (0.16 + 0.48 * contactRatio) * (1 - Math.exp(-0.065 * hours)));
-      beachedPct = (beachedTons / volume) * 100;
-      const naturalLossTons = volume * 0.15 * Math.min(1, hours / 36);
-      seaRemainingTons = Math.max(0, volume - beachedTons - naturalLossTons);
-    } else {
-      const naturalLossTons = volume * 0.12 * Math.min(1, hours / 48);
-      seaRemainingTons = Math.max(0, volume - naturalLossTons);
     }
 
     // 7. 沿岸拍岸預警評估 (Shoreline Beaching ETA)
@@ -1386,37 +1728,92 @@ class TaiwanTideApp {
         .addTo(this.spillLayerGroup);
     });
 
-    // Layer 1: 輕度油光外圍多邊形 (黃色，嚴格依海岸線阻絕裁切，零陸地滲入)
-    const sheenPoly = L.polygon(sheenData.pts, {
-      color: "#eab308",
-      weight: 1.5,
-      dashArray: "4, 4",
-      fillColor: "#facc15",
-      fillOpacity: 0.22
-    }).addTo(this.spillLayerGroup);
-    sheenPoly.bindTooltip(`🟡 輕度油光外圍 (前鋒油膜，厚度 < 0.1mm)<br>預估擴散面積：${sheenAreaKm2.toFixed(1)} km²<br>最遠擴散半徑：${maxRadiusNm.toFixed(1)} nm<br>海岸線狀態：${isBeached ? "⚠️ 油膜已被海岸阻截，停止流入陸域" : "外海漂移中"}`, { sticky: true });
+    // Layer 1~3: 依模型渲染油污視覺化 (拉格朗日粒子雲 vs 菲氏三層多邊形)
+    if (isLagrangian && lagResult) {
+      // 1) 外圍粒子雲半透明凸包範圍 (便於辨識整體擴散輪廓)
+      const cloudCoords = lagResult.activeParticles.map((p) => [p.lat, p.lng]);
+      if (cloudCoords.length >= 3) {
+        const hullPts = this.computeConvexHull(cloudCoords);
+        L.polygon(hullPts, {
+          color: "#eab308",
+          weight: 1.2,
+          dashArray: "4, 4",
+          fillColor: "#facc15",
+          fillOpacity: 0.12,
+          interactive: true
+        })
+          .bindTooltip(`🧪 拉格朗日粒子追蹤外圍包絡 (${lagResult.N} 粒子)<br>涵蓋面積：${sheenAreaKm2.toFixed(1)} km² ｜ 最遠半徑：${maxRadiusNm.toFixed(1)} nm<br>海面粒子：${lagResult.activeParticles.length} 顆 ｜ 岸際擱淺：${lagResult.beachedParticles.length} 顆`, { sticky: true })
+          .addTo(this.spillLayerGroup);
+      }
 
-    // Layer 2: 中度擴散油帶多邊形 (橘色，依海岸線裁切)
-    const modPoly = L.polygon(modData.pts, {
-      color: "#ea580c",
-      weight: 2,
-      fillColor: "#f97316",
-      fillOpacity: 0.42
-    }).addTo(this.spillLayerGroup);
-    modPoly.bindTooltip(`🟠 中度擴散油帶 (乳化水包油層，厚度 0.1~1.0mm)<br>油帶面積：${modAreaKm2.toFixed(1)} km²`, { sticky: true });
+      // 2) 以高速 Canvas 繪製全部海面拉格朗日油滴粒子 (先畫輕度 -> 中度 -> 重度核心)
+      const drawOrder = ["sheen", "mod", "heavy"];
+      const tierStyle = {
+        sheen: { radius: 3.0, color: "#eab308", fillColor: "#facc15", fillOpacity: 0.72 },
+        mod:   { radius: 3.7, color: "#ea580c", fillColor: "#f97316", fillOpacity: 0.85 },
+        heavy: { radius: 4.5, color: "#dc2626", fillColor: "#991b1b", fillOpacity: 0.95 }
+      };
+      drawOrder.forEach((tier) => {
+        const st = tierStyle[tier];
+        lagResult.activeParticles.forEach((p) => {
+          if (p.tier !== tier) return;
+          L.circleMarker([p.lat, p.lng], {
+            renderer: this.particleCanvasRenderer,
+            radius: st.radius,
+            color: st.color,
+            weight: 1,
+            fillColor: st.fillColor,
+            fillOpacity: st.fillOpacity,
+            interactive: false
+          }).addTo(this.spillLayerGroup);
+        });
+      });
 
-    // Layer 3: 重度核心油膜區多邊形 (深紅/焦油黑，依海岸線裁切)
-    const heavyPoly = L.polygon(heavyData.pts, {
-      color: "#dc2626",
-      weight: 2.5,
-      fillColor: "#7f1d1d",
-      fillOpacity: 0.75
-    }).addTo(this.spillLayerGroup);
-    heavyPoly.bindTooltip(`🔴 重度核心油膜區 (黑焦油厚塊，厚度 > 1.0mm)<br>核心面積：${heavyAreaKm2.toFixed(2)} km²`, { sticky: true });
+      // 3) 繪製已擱淺停滯於海岸線的油污粒子 (亮紅高顯著標記)
+      lagResult.beachedParticles.forEach((p) => {
+        L.circleMarker([p.lat, p.lng], {
+          renderer: this.particleCanvasRenderer,
+          radius: 4.2,
+          color: "#ffffff",
+          weight: 1,
+          fillColor: "#ff1e42",
+          fillOpacity: 0.95,
+          interactive: false
+        }).addTo(this.spillLayerGroup);
+      });
+    } else {
+      // Layer 1: 輕度油光外圍多邊形 (黃色，嚴格依海岸線阻絕裁切，零陸地滲入)
+      const sheenPoly = L.polygon(sheenData.pts, {
+        color: "#eab308",
+        weight: 1.5,
+        dashArray: "4, 4",
+        fillColor: "#facc15",
+        fillOpacity: 0.22
+      }).addTo(this.spillLayerGroup);
+      sheenPoly.bindTooltip(`🟡 輕度油光外圍 (前鋒油膜，厚度 < 0.1mm)<br>預估擴散面積：${sheenAreaKm2.toFixed(1)} km²<br>最遠擴散半徑：${maxRadiusNm.toFixed(1)} nm<br>海岸線狀態：${isBeached ? "⚠️ 油膜已被海岸阻截，停止流入陸域" : "外海漂移中"}`, { sticky: true });
+
+      // Layer 2: 中度擴散油帶多邊形 (橘色，依海岸線裁切)
+      const modPoly = L.polygon(modData.pts, {
+        color: "#ea580c",
+        weight: 2,
+        fillColor: "#f97316",
+        fillOpacity: 0.42
+      }).addTo(this.spillLayerGroup);
+      modPoly.bindTooltip(`🟠 中度擴散油帶 (乳化水包油層，厚度 0.1~1.0mm)<br>油帶面積：${modAreaKm2.toFixed(1)} km²`, { sticky: true });
+
+      // Layer 3: 重度核心油膜區多邊形 (深紅/焦油黑，依海岸線裁切)
+      const heavyPoly = L.polygon(heavyData.pts, {
+        color: "#dc2626",
+        weight: 2.5,
+        fillColor: "#7f1d1d",
+        fillOpacity: 0.75
+      }).addTo(this.spillLayerGroup);
+      heavyPoly.bindTooltip(`🔴 重度核心油膜區 (黑焦油厚塊，厚度 > 1.0mm)<br>核心面積：${heavyAreaKm2.toFixed(2)} km²`, { sticky: true });
+    }
 
     // Layer 3.5: 繪製受污岸際沉積線 (Impacted Shoreline Warning Polylines)
     if (isBeached) {
-      sheenData.touchedSegments.forEach((seg) => {
+      touchedSegments.forEach((seg) => {
         L.polyline([[seg.p1[1], seg.p1[0]], [seg.p2[1], seg.p2[0]]], {
           color: "#ef4444",
           weight: 6,
@@ -1427,8 +1824,8 @@ class TaiwanTideApp {
       });
 
       // 在受污岸際中心點標記「岸際油污累計沉積旗標」
-      if (sheenData.touchedSegments.length > 0) {
-        const midSeg = sheenData.touchedSegments[Math.floor(sheenData.touchedSegments.length / 2)];
+      if (touchedSegments.length > 0) {
+        const midSeg = touchedSegments[Math.floor(touchedSegments.length / 2)];
         const midPt = [(midSeg.p1[1] + midSeg.p2[1]) / 2, (midSeg.p1[0] + midSeg.p2[0]) / 2];
         const coastalBadgeIcon = L.divIcon({
           className: "leaflet-div-icon",
@@ -1440,19 +1837,25 @@ class TaiwanTideApp {
       }
     }
 
-    // Layer 4: 海流驅動預估擴散主方向向量軸 (青色動態虛線)
-    const vectorLine = L.polyline([this.spillSim.origin, [centerLat, centerLng]], {
+    // Layer 4: 預估擴散軌跡軸 (拉格式繪製真實潮汐+風+科氏力彎曲質心軌跡；菲式繪製直線軸)
+    const trajectoryPts = (isLagrangian && lagResult) ? lagResult.trajectory : [this.spillSim.origin, [centerLat, centerLng]];
+    const vectorLine = L.polyline(trajectoryPts, {
       color: "#00f2fe",
       weight: 3.0,
       dashArray: "6, 6"
     }).addTo(this.spillLayerGroup);
-    vectorLine.bindTooltip(`🧭 依海流預估擴散主方向：${driftAngle}° (${seaCurrent.compassText}) ｜ 流速：${driftSpeed} 節`, {
-      permanent: false,
-      sticky: true,
-      className: "spill-vector-tooltip"
-    });
+    vectorLine.bindTooltip(
+      isLagrangian
+        ? `🧭 拉格朗日合成漂移軌跡：淨方向 ${displayAngle}° ｜ 淨流速 ${displaySpeed} 節 (含3%風漂移+18°科氏右偏+Stokes+潮汐)`
+        : `🧭 依海流預估擴散主方向：${driftAngle}° (${seaCurrent.compassText}) ｜ 流速：${driftSpeed} 節`,
+      {
+        permanent: false,
+        sticky: true,
+        className: "spill-vector-tooltip"
+      }
+    );
 
-    // 向量端點標記：依使用者需求縮小為微型點狀符號 (Point Dot Marker)
+    // 向量端點標記：微型點狀符號 (Point Dot Marker)
     const directionDotIcon = L.divIcon({
       className: "leaflet-div-icon",
       html: `
@@ -1465,19 +1868,30 @@ class TaiwanTideApp {
       iconAnchor: [7, 7]
     });
     const dirMarker = L.marker([centerLat, centerLng], { icon: directionDotIcon, zIndexOffset: 700 }).addTo(this.spillLayerGroup);
-    dirMarker.bindTooltip(`🧭 預估擴散主方向：${driftAngle}° (${seaCurrent.compassText}) ｜ 實時海流：${driftSpeed} 節`, {
-      sticky: true,
-      direction: "top",
-      className: "spill-vector-tooltip"
-    });
+    dirMarker.bindTooltip(
+      isLagrangian
+        ? `🧭 拉格式質心位置 (T+${hours}h) ｜ 合成漂移：${displayAngle}° / ${displaySpeed} 節`
+        : `🧭 預估擴散主方向：${driftAngle}° (${seaCurrent.compassText}) ｜ 實時海流：${driftSpeed} 節`,
+      {
+        sticky: true,
+        direction: "top",
+        className: "spill-vector-tooltip"
+      }
+    );
 
     // Layer 5: 漂移軌跡推延時間節點 (T+3h, T+6h, T+12h, T+24h, T+48h, T+72h)
     const milestones = [3, 6, 12, 24, 48, 72].filter((m) => m < hours);
     milestones.forEach((m) => {
-      const mNet = Math.max(0.1, (residualSpeed * m) + (tidalOsc * 1.5 * Math.sin((2 * Math.PI * m) / 24.84)));
-      const mDLat = (mNet * Math.cos(rad)) / 60.0;
-      const mDLng = (mNet * Math.sin(rad)) / (60.0 * Math.cos(originLat * Math.PI / 180));
-      const mPt = [originLat + mDLat, originLng + mDLng];
+      let mPt, mDistNm;
+      if (isLagrangian && lagResult && lagResult.milestonePts[m]) {
+        mPt = lagResult.milestonePts[m];
+        mDistNm = this.getHaversineDistanceNm(originLat, originLng, mPt[0], mPt[1]);
+      } else {
+        mDistNm = Math.max(0.1, (residualSpeed * m) + (tidalOsc * 1.5 * Math.sin((2 * Math.PI * m) / 24.84)));
+        const mDLat = (mDistNm * Math.cos(rad)) / 60.0;
+        const mDLng = (mDistNm * Math.sin(rad)) / (60.0 * Math.cos(originLat * Math.PI / 180));
+        mPt = [originLat + mDLat, originLng + mDLng];
+      }
 
       const mIcon = L.divIcon({
         className: "leaflet-div-icon",
@@ -1486,7 +1900,7 @@ class TaiwanTideApp {
         iconAnchor: [4, 4]
       });
       L.marker(mPt, { icon: mIcon, zIndexOffset: 550 })
-        .bindTooltip(`⏱️ 預估 T+${m}h 擴散中心 (漂移 ${mNet.toFixed(1)} nm)`, { sticky: true })
+        .bindTooltip(`⏱️ 預估 T+${m}h 擴散中心 (漂移 ${mDistNm.toFixed(1)} nm)`, { sticky: true })
         .addTo(this.spillLayerGroup);
     });
 
@@ -1563,7 +1977,7 @@ class TaiwanTideApp {
     if (totalAreaBoxEl) totalAreaBoxEl.textContent = `${sheenAreaKm2.toFixed(1)} km²`;
 
     const driftEl = document.getElementById("spill-current-drift");
-    if (driftEl) driftEl.textContent = seaCurrent.driftMechanism;
+    if (driftEl) driftEl.textContent = displayMechanism;
 
     const driftCenterEl = document.getElementById("spill-drift-center-coords");
     if (driftCenterEl) driftCenterEl.textContent = `${centerLat.toFixed(4)}°N, ${centerLng.toFixed(4)}°E`;

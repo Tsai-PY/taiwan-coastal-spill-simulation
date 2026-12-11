@@ -87,7 +87,7 @@
           </div>
         </div>
         <p class="spill-title-sub">
-          <span class="desktop-sub">依海流現況標示預估擴散範圍與方向<br>｜ 菲氏擴散模型</span>
+          <span class="desktop-sub" id="spill-model-subtitle">依海流現況標示預估擴散範圍與方向<br>｜ 拉格朗日粒子追蹤 (風/潮/Stokes/科氏力)</span>
           <span class="mobile-peek-summary" id="mobile-peek-summary">T+6h ｜ 300噸 ｜ 點此展開 ▲</span>
         </p>
       </div>
@@ -121,6 +121,35 @@
                 <label for="input-spill-lng">🌐 經度 (Lng °E)</label>
                 <input type="number" id="input-spill-lng" step="0.0001" min="115.0" max="126.0" placeholder="例: 121.3200" value="121.3200" title="輸入事故海域東經 (115.0°E ~ 126.0°E)">
               </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 1.5 擴散物理模型選擇 (菲式 / 拉格式) -->
+        <div class="spill-section">
+          <div class="spill-section-label spill-model-label">
+            <span>🧪 擴散物理模型</span>
+            <span class="model-ref-tag" id="model-ref-tag">OpenDrift / GNOME</span>
+          </div>
+          <div class="spill-model-grid">
+            <button class="spill-model-btn" data-model="fay" title="菲氏擴散模型 (Fay's Spreading Law)：描述初期重力-慣性油膜擴展，適合數小時內初期估算">
+              <span class="model-name">菲式模型</span>
+              <span class="model-sub">初期重力-慣性擴展</span>
+            </button>
+            <button class="spill-model-btn active" data-model="lagrangian" title="拉格朗日粒子追蹤 (Lagrangian Particle Tracking)：整合海流、3%風漂移、潮汐、Stokes波浪漂流與科氏力右偏">
+              <span class="model-name">拉格式粒子追蹤</span>
+              <span class="model-sub">海流+3%風+潮+科氏力</span>
+            </button>
+          </div>
+          <!-- 拉格式專屬風場參數列 -->
+          <div class="lagrangian-wind-bar" id="lagrangian-wind-bar">
+            <div class="wind-input-item">
+              <label for="input-wind-speed">💨 風速 (m/s)</label>
+              <input type="number" id="input-wind-speed" min="0" max="35" step="1" value="8" title="海面 10m 風速 (風漂移取約 3%，Stokes 漂流取約 1.5%)">
+            </div>
+            <div class="wind-input-item">
+              <label for="input-wind-dir">🧭 風吹向 (°)</label>
+              <input type="number" id="input-wind-dir" min="0" max="359" step="5" value="210" title="風吹往方向方位角 (0°=北, 90°=東, 180°=南, 210°=東北季風往西南吹)">
             </div>
           </div>
         </div>
