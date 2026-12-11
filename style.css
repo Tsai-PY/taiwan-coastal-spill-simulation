@@ -1649,12 +1649,14 @@ body {
 
 .spill-model-grid {
   display: grid;
-  grid-template-columns: 1fr 1.25fr;
-  gap: 5px;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
+  gap: 4px;
+  width: 100%;
 }
 
 .spill-model-btn {
-  padding: 4px 5px;
+  min-width: 0;
+  padding: 3px 3px;
   border: 1.5px solid transparent;
   border-radius: var(--radius-sm);
   display: flex;
@@ -1663,20 +1665,22 @@ body {
   justify-content: center;
   gap: 1px;
   cursor: pointer;
+  overflow: hidden;
   transition: all var(--transition-fast);
 }
 
 .spill-model-btn .model-name {
-  font-size: 0.68rem;
+  font-size: 0.62rem;
   font-weight: 700;
   line-height: 1.15;
   white-space: nowrap;
 }
 
 .spill-model-btn .model-sub {
-  font-size: 0.54rem;
+  font-size: 0.48rem;
   font-weight: 600;
   line-height: 1.1;
+  letter-spacing: -0.2px;
   white-space: nowrap;
 }
 
