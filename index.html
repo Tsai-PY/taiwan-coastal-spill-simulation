@@ -112,6 +112,9 @@
 
             <!-- 新增：經緯度精確座標手動輸入列 -->
             <div class="spill-coords-input-group">
+              <button class="btn-coords-apply" id="btn-coords-apply" title="依輸入之座標設定沉船點並定位推演 (亦可按 Enter 鍵)">
+                <span>📍 輸入經緯度座標</span>
+              </button>
               <div class="coords-input-item">
                 <label for="input-spill-lat">🌐 緯度 (Lat °N)</label>
                 <input type="number" id="input-spill-lat" step="0.0001" min="18.0" max="29.0" placeholder="例: 25.2000" value="25.2000" title="輸入事故海域北緯 (18.0°N ~ 29.0°N)">
@@ -120,9 +123,6 @@
                 <label for="input-spill-lng">🌐 經度 (Lng °E)</label>
                 <input type="number" id="input-spill-lng" step="0.0001" min="115.0" max="126.0" placeholder="例: 121.3200" value="121.3200" title="輸入事故海域東經 (115.0°E ~ 126.0°E)">
               </div>
-              <button class="btn-coords-apply" id="btn-coords-apply" title="依輸入之座標設定沉船點並定位推演 (亦可按 Enter 鍵)">
-                <span>📍 定位</span>
-              </button>
             </div>
           </div>
           <div class="spill-incident-info" id="spill-incident-coords">
