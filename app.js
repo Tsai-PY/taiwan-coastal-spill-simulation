@@ -73,6 +73,7 @@ class TaiwanTideApp {
       cargoDesc: "假設此海域發生船難進水沉沒，油料破裂外洩",
       preset: "custom",
       model: "lagrangian", // 預設拉格朗日粒子追蹤 ("lagrangian" | "fay")
+      oilType: "heavy_crude", // 油種 ("heavy_crude" | "diesel")
       windSpeed: 8,        // 10m 海面風速 (m/s)
       windDir: 210,        // 風吹向方位角 (°, 210°=東北季風往西南吹)
       volume: 300, // 預設 300 公噸
@@ -483,6 +484,13 @@ class TaiwanTideApp {
     document.querySelectorAll(".spill-vol-btn").forEach((btn) => {
       btn.addEventListener("click", () => {
         this.setSpillVolume(Number(btn.dataset.volume));
+      });
+    });
+
+    // 油種選擇按鈕 (重質原油 / 船用柴油)
+    document.querySelectorAll(".spill-oiltype-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        this.setOilType(btn.dataset.oiltype);
       });
     });
 
@@ -1246,6 +1254,100 @@ class TaiwanTideApp {
     };
   }
 
+  setOilType(oilType) {
+    this.spillSim.oilType = oilType === "diesel" ? "diesel" : "heavy_crude";
+    document.querySelectorAll(".spill-oiltype-btn").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.oiltype === this.spillSim.oilType);
+    });
+    this.updateSpillSimulation();
+  }
+
+  /**
+   * 完整油污風化物理模型 (Oil Weathering: 蒸發、乳化膨脹、溶解分散與生物降解)
+   * 參考 NOAA ADIOS2 / Mackay 蒸發與乳化方程：
+   * - 蒸發 (Evaporation)：柴油揮發最快 (72h 可損失 55~65%)；重質原油較慢 (~20~24%)
+   * - 乳化 (Emulsification)：重質原油油包水含水率最高達 72%，體積可膨脹 2~3.6 倍
+   * - 溶解與自然分散 (Dissolution & Dispersion) ＋ 生物降解 (Biodegradation, 24h 後顯著提升)
+   */
+  calculateOilWeathering(volumeTons, hours, windSpeed, oilType, beachedFrac) {
+    const isDiesel = oilType === "diesel";
+    const W = Math.max(0, windSpeed);
+    const t = Math.max(0.5, hours);
+
+    // 油種物理參數 (NOAA ADIOS2 典型值)
+    const params = isDiesel
+      ? {
+          label: "船用柴油 (MDO)",
+          density: 0.85,      // t/m³
+          evapMax: 0.66,      // 柴油最大蒸發比例
+          kEvap: 0.085,       // 快速蒸發係數 (1/h)
+          dispMax: 0.14,      // 溶解與自然分散上限
+          kDisp: 0.028,
+          bioMax: 0.085,      // 生物降解上限 (24h 後顯著)
+          waterMax: 0.22,     // 柴油乳化含水率低
+          kWater: 0.025
+        }
+      : {
+          label: "重質原油 (HFO)",
+          density: 0.93,      // t/m³
+          evapMax: 0.24,      // 重質原油蒸發較慢
+          kEvap: 0.032,
+          dispMax: 0.06,
+          kDisp: 0.014,
+          bioMax: 0.04,
+          waterMax: 0.72,     // 重質原油高含水乳化 (1/(1-0.72) ≈ 3.57 倍體積膨脹!)
+          kWater: 0.048
+        };
+
+    // 1. 蒸發比例 (受風速加成)
+    const evapFrac = params.evapMax * (1 - Math.exp(-params.kEvap * (1 + 0.045 * W) * t));
+
+    // 2. 溶解與自然分散比例 (受風浪能量加成)
+    const dispFrac = params.dispMax * (1 - Math.exp(-params.kDisp * (1 + 0.035 * W) * t));
+
+    // 3. 生物降解比例 (前期緩慢，超過 24 小時後顯著上升)
+    const bioFrac = params.bioMax * ((t * t) / (t * t + 36 * 36));
+
+    // 4. 岸際擱淺比例與質量守恆計算 (確保各項總和嚴格等於 100% 原始外洩量)
+    const rawNaturalLoss = Math.min(0.90, evapFrac + dispFrac + bioFrac);
+    const availableForBeaching = Math.max(0, 1 - evapFrac * 0.65);
+    const effectiveBeachedFrac = Math.min(availableForBeaching * 0.85, Math.max(0, beachedFrac) * availableForBeaching);
+    const seaRemainingFrac = Math.max(0, 1 - rawNaturalLoss - effectiveBeachedFrac);
+
+    const evapTons = volumeTons * evapFrac;
+    const dispBioTons = volumeTons * (dispFrac + bioFrac);
+    const beachedTons = volumeTons * effectiveBeachedFrac;
+    const seaRemainingTons = volumeTons * seaRemainingFrac;
+
+    // 5. 油包水乳化含水率 Y_w(t) 與體積膨脹倍數 E(t) = 1 / (1 - Y_w)
+    const waterFrac = params.waterMax * (1 - Math.exp(-params.kWater * (1 + 0.06 * W) * t));
+    const emulsionFactor = 1 / Math.max(0.25, 1 - waterFrac);
+
+    // 海面殘存油之乳化後實際總體積 (m³)
+    const rawOilVolM3 = seaRemainingTons / params.density;
+    const emulsionVolM3 = rawOilVolM3 * emulsionFactor;
+
+    // 風化對海面油膜覆蓋面積的修正因子 (柴油蒸發劇烈會縮小面積；重油乳化膨脹會維持較大油膜)
+    const volRatio = (seaRemainingTons / Math.max(1, volumeTons)) * Math.pow(emulsionFactor, 0.45);
+    const areaFactor = Math.max(0.35, Math.min(1.45, Math.pow(Math.max(0.08, volRatio), 0.35)));
+
+    return {
+      label: params.label,
+      evapTons,
+      evapPct: evapFrac * 100,
+      dispBioTons,
+      dispBioPct: (dispFrac + bioFrac) * 100,
+      beachedTons,
+      beachedPct: effectiveBeachedFrac * 100,
+      seaRemainingTons,
+      seaRemainingPct: seaRemainingFrac * 100,
+      waterContentPct: waterFrac * 100,
+      emulsionFactor,
+      emulsionVolM3,
+      areaFactor
+    };
+  }
+
   setSpillModel(model) {
     this.spillSim.model = model === "fay" ? "fay" : "lagrangian";
     document.querySelectorAll(".spill-model-btn").forEach((btn) => {
@@ -1576,37 +1678,40 @@ class TaiwanTideApp {
     let displaySpeed = driftSpeed;
     let displayMechanism = seaCurrent.driftMechanism;
 
+    let weathering = null;
+    const activeWindForWeathering = isLagrangian ? this.spillSim.windSpeed : 6;
+
     if (isLagrangian) {
       lagResult = this.runLagrangianParticleTracking(originLat, originLng, hours, volume, seaCurrent, isRising);
       centerLat = lagResult.centerLat;
       centerLng = lagResult.centerLng;
-      heavyAreaKm2 = lagResult.heavyAreaKm2;
-      modAreaKm2 = lagResult.modAreaKm2;
-      sheenAreaKm2 = lagResult.sheenAreaKm2;
-      maxRadiusNm = lagResult.maxRadiusNm;
       touchedSegments = lagResult.touchedSegments;
       isBeached = lagResult.beachedParticles.length > 0;
+      const rawBeachedFrac = lagResult.beachedParticles.length / lagResult.N;
+
+      // 執行完整風化過程計算 (蒸發 / 乳化體積膨脹 / 溶解與生物降解)
+      weathering = this.calculateOilWeathering(volume, hours, activeWindForWeathering, this.spillSim.oilType, rawBeachedFrac);
+
+      heavyAreaKm2 = lagResult.heavyAreaKm2 * weathering.areaFactor;
+      modAreaKm2 = lagResult.modAreaKm2 * weathering.areaFactor;
+      sheenAreaKm2 = lagResult.sheenAreaKm2 * weathering.areaFactor;
+      maxRadiusNm = lagResult.maxRadiusNm;
       displayAngle = lagResult.netAngleDeg;
       displaySpeed = Number(lagResult.netSpeedKt.toFixed(1));
-      displayMechanism = `拉格朗日 ${lagResult.N} 粒子追蹤 ｜ 海流 ${driftSpeed} 節 + 風速 ${this.spillSim.windSpeed} m/s (3%風漂移 +18°科氏右偏 + 1.5% Stokes波浪漂流 + M2半日潮)`;
+      displayMechanism = `拉格朗日 ${lagResult.N} 粒子追蹤 (${weathering.label}) ｜ 海流 ${driftSpeed} 節 + 風速 ${this.spillSim.windSpeed} m/s (3%風漂移 +18°科氏右偏 + 1.5% Stokes + M2半日潮 + 風化乳化 ×${weathering.emulsionFactor.toFixed(1)})`;
 
-      const evapFrac = 0.14 * (1 - Math.exp(-0.04 * hours));
       if (isBeached) {
-        const beachedFrac = lagResult.beachedParticles.length / lagResult.N;
         touchedSegments.forEach((seg) => { beachedCoastlineKm += seg.lenKm; });
         beachedCoastlineKm = Math.max(0.4, beachedCoastlineKm);
         touchedCountyNames = Array.from(new Set(touchedSegments.map((s) => s.county).filter(Boolean)));
         if (touchedCountyNames.length === 0) touchedCountyNames = [nearestPort.county];
-
-        beachedTons = volume * beachedFrac * (1 - evapFrac * 0.4);
-        beachedPct = beachedFrac * 100;
-        seaRemainingTons = Math.max(0, volume * (1 - evapFrac) - beachedTons);
-      } else {
-        seaRemainingTons = Math.max(0, volume * (1 - evapFrac));
       }
+      beachedTons = weathering.beachedTons;
+      beachedPct = weathering.beachedPct;
+      seaRemainingTons = weathering.seaRemainingTons;
       sheenMinorKm = Math.sqrt(sheenAreaKm2 / Math.PI);
     } else {
-      // 菲氏擴散模型 (Fay's Spreading Law)：初期重力-慣性擴展估算
+      // 菲氏擴散模型 (Fay's Spreading Law)：初期重力-慣性擴展估算 + 風化修正
       const tidalPhase = (2 * Math.PI * hours) / 12.42;
       const netDriftNm = (residualSpeed * hours) + (tidalOsc * 1.5 * Math.sin(tidalPhase / 2));
       const safeDriftNm = Math.max(0.15, netDriftNm);
@@ -1623,15 +1728,12 @@ class TaiwanTideApp {
 
       const heavyMajorKm = (0.35 + 0.12 * Math.pow(hours, 0.52)) * s_v;
       const heavyMinorKm = (0.22 + 0.08 * Math.pow(hours, 0.45)) * s_v;
-      heavyAreaKm2 = Math.PI * (heavyMajorKm / 2) * (heavyMinorKm / 2);
 
       const modMajorKm = (0.90 + 0.35 * Math.pow(hours, 0.62)) * s_v;
       const modMinorKm = (0.55 + 0.20 * Math.pow(hours, 0.52)) * s_v;
-      modAreaKm2 = Math.PI * (modMajorKm / 2) * (modMinorKm / 2);
 
       const sheenMajorKm = (2.0 + 0.68 * Math.pow(hours, 0.70)) * s_v;
       sheenMinorKm = (1.3 + 0.40 * Math.pow(hours, 0.60)) * s_v;
-      sheenAreaKm2 = Math.PI * (sheenMajorKm / 2) * (sheenMinorKm / 2);
 
       maxRadiusNm = safeDriftNm + (sheenMajorKm / 2) / 1.852;
 
@@ -1641,22 +1743,26 @@ class TaiwanTideApp {
 
       touchedSegments = sheenData.touchedSegments;
       isBeached = sheenData.hitCount > 0;
+      const rawBeachedFrac = isBeached
+        ? Math.min(0.70, (0.16 + 0.48 * (sheenData.hitCount / 72.0)) * (1 - Math.exp(-0.065 * hours)))
+        : 0;
+
+      // 執行完整風化過程計算 (蒸發 / 乳化體積膨脹 / 溶解與生物降解)
+      weathering = this.calculateOilWeathering(volume, hours, activeWindForWeathering, this.spillSim.oilType, rawBeachedFrac);
+
+      heavyAreaKm2 = Math.PI * (heavyMajorKm / 2) * (heavyMinorKm / 2) * weathering.areaFactor;
+      modAreaKm2 = Math.PI * (modMajorKm / 2) * (modMinorKm / 2) * weathering.areaFactor;
+      sheenAreaKm2 = Math.PI * (sheenMajorKm / 2) * (sheenMinorKm / 2) * weathering.areaFactor;
 
       if (isBeached) {
-        const contactRatio = sheenData.hitCount / 72.0;
         touchedSegments.forEach((seg) => { beachedCoastlineKm += seg.lenKm; });
         beachedCoastlineKm = Math.max(0.6, beachedCoastlineKm);
         touchedCountyNames = Array.from(new Set(touchedSegments.map((s) => s.county).filter(Boolean)));
         if (touchedCountyNames.length === 0) touchedCountyNames = [nearestPort.county];
-
-        beachedTons = Math.min(volume * 0.70, volume * (0.16 + 0.48 * contactRatio) * (1 - Math.exp(-0.065 * hours)));
-        beachedPct = (beachedTons / volume) * 100;
-        const naturalLossTons = volume * 0.15 * Math.min(1, hours / 36);
-        seaRemainingTons = Math.max(0, volume - beachedTons - naturalLossTons);
-      } else {
-        const naturalLossTons = volume * 0.12 * Math.min(1, hours / 48);
-        seaRemainingTons = Math.max(0, volume - naturalLossTons);
       }
+      beachedTons = weathering.beachedTons;
+      beachedPct = weathering.beachedPct;
+      seaRemainingTons = weathering.seaRemainingTons;
     }
 
     // 6. 距離最近商港之威脅警戒評估
@@ -1989,6 +2095,24 @@ class TaiwanTideApp {
     const advEl = document.getElementById("spill-advisory-text");
     if (advEl) advEl.textContent = `${boomAdvice} ${opAdvice}`;
 
+    // 風化過程與質量平衡 DOM 更新
+    if (weathering) {
+      const wBadgeEl = document.getElementById("weather-oil-badge");
+      if (wBadgeEl) wBadgeEl.textContent = weathering.label;
+
+      const wEvapEl = document.getElementById("weather-evap");
+      if (wEvapEl) wEvapEl.textContent = `${weathering.evapTons.toFixed(1)} 噸 (${weathering.evapPct.toFixed(1)}%)`;
+
+      const wDispBioEl = document.getElementById("weather-disp-bio");
+      if (wDispBioEl) wDispBioEl.textContent = `${weathering.dispBioTons.toFixed(1)} 噸 (${weathering.dispBioPct.toFixed(1)}%)`;
+
+      const wEmulEl = document.getElementById("weather-emulsion");
+      if (wEmulEl) wEmulEl.textContent = `含水 ${weathering.waterContentPct.toFixed(0)}% (×${weathering.emulsionFactor.toFixed(2)})`;
+
+      const wVolEl = document.getElementById("weather-emulsion-vol");
+      if (wVolEl) wVolEl.textContent = `${weathering.emulsionVolM3.toFixed(0)} m³`;
+    }
+
     // 岸際阻截與油污累計監測 DOM 更新
     const coastalBox = document.getElementById("spill-coastal-box");
     const coastalStatusBadge = document.getElementById("coastal-status-badge");
@@ -1998,6 +2122,9 @@ class TaiwanTideApp {
     const coastalLenEl = document.getElementById("coastal-impact-length");
     const coastalLocEl = document.getElementById("coastal-impact-locations");
     const coastalActionEl = document.getElementById("coastal-cleanup-action");
+    const seaRemainLabel = weathering
+      ? `${seaRemainingTons.toFixed(1)} 噸 (${weathering.seaRemainingPct.toFixed(1)}%)`
+      : `${seaRemainingTons.toFixed(1)} 噸`;
 
     if (isBeached) {
       if (coastalBox) coastalBox.classList.add("beached-active");
@@ -2009,7 +2136,7 @@ class TaiwanTideApp {
         coastalStateEl.innerHTML = `<span class="text-red">🚨 已觸岸阻截 (全面防止滲入陸域)</span>`;
       }
       if (coastalAccumEl) coastalAccumEl.textContent = `${beachedTons.toFixed(1)} 噸 (${beachedPct.toFixed(1)}%)`;
-      if (coastalSeaEl) coastalSeaEl.textContent = `${seaRemainingTons.toFixed(1)} 噸`;
+      if (coastalSeaEl) coastalSeaEl.textContent = seaRemainLabel;
       if (coastalLenEl) coastalLenEl.textContent = `${beachedCoastlineKm.toFixed(1)} 公里`;
       if (coastalLocEl) coastalLocEl.textContent = `${touchedCountyNames.join("、")} 沿岸潮間帶與消波塊岸際`;
       if (coastalActionEl) {
@@ -2025,7 +2152,7 @@ class TaiwanTideApp {
         coastalStateEl.innerHTML = `<span class="text-cyan">未接觸海岸 (陸域已隔離安全)</span>`;
       }
       if (coastalAccumEl) coastalAccumEl.textContent = "0.0 噸 (0.0%)";
-      if (coastalSeaEl) coastalSeaEl.textContent = `${seaRemainingTons.toFixed(1)} 噸`;
+      if (coastalSeaEl) coastalSeaEl.textContent = seaRemainLabel;
       if (coastalLenEl) coastalLenEl.textContent = "0.0 公里";
       if (coastalLocEl) coastalLocEl.textContent = "油膜尚在距岸安全海域漂移";
       if (coastalActionEl) {

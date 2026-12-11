@@ -1590,6 +1590,37 @@ body {
   gap: 5px;
 }
 
+.spill-oiltype-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 5px;
+}
+
+.spill-oiltype-btn {
+  padding: 3px 4px;
+  background: rgba(30, 41, 59, 0.78);
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  border-radius: var(--radius-sm);
+  color: #cbd5e1;
+  font-size: 0.6rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all var(--transition-fast);
+  white-space: nowrap;
+}
+
+.spill-oiltype-btn:hover {
+  border-color: #fbbf24;
+  color: #fef3c7;
+}
+
+.spill-oiltype-btn.active {
+  background: rgba(245, 158, 11, 0.22);
+  border-color: #fbbf24;
+  color: #fde68a;
+  box-shadow: 0 0 8px rgba(245, 158, 11, 0.3);
+}
+
 /* 擴散物理模型選擇器 (菲式 / 拉格式) */
 .spill-model-label {
   flex-wrap: nowrap;
@@ -2146,6 +2177,23 @@ body {
   background: #ef4444;
   height: 3px;
   box-shadow: 0 0 6px #ef4444;
+}
+
+/* 風化過程與質量平衡卡片 */
+.weathering-box {
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.10), rgba(15, 23, 42, 0.88)) !important;
+  border: 1px solid rgba(251, 191, 36, 0.35) !important;
+  border-radius: var(--radius-sm) !important;
+}
+
+.weather-oil-badge {
+  font-size: 0.58rem;
+  font-weight: 700;
+  color: #fde68a;
+  background: rgba(245, 158, 11, 0.2);
+  border: 1px solid rgba(251, 191, 36, 0.4);
+  padding: 1px 6px;
+  border-radius: var(--radius-full);
 }
 
 /* 岸際油污阻截與累計監測專用卡片 */

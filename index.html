@@ -154,7 +154,7 @@
           </div>
         </div>
 
-        <!-- 2. 原油外洩量等級 -->
+        <!-- 2. 原油外洩量等級與油種 -->
         <div class="spill-section">
           <div class="spill-section-label spill-volume-label">
             <span>⚠️ 原油外洩規模 (重質原油 / 重柴油)</span>
@@ -171,6 +171,14 @@
             <button class="spill-vol-btn" data-volume="1000">
               <span class="vol-label">重度海難</span>
               <span class="vol-val">1,000 噸 (~7,000桶)</span>
+            </button>
+          </div>
+          <div class="spill-oiltype-grid">
+            <button class="spill-oiltype-btn active" data-oiltype="heavy_crude" title="重質原油/燃料油：蒸發慢、極易乳化 (體積可膨脹 2~3.6 倍)、殘留久">
+              🛢️ 重質原油 (易乳化膨脹)
+            </button>
+            <button class="spill-oiltype-btn" data-oiltype="diesel" title="船用重柴油：蒸發損失極快 (24h 後顯著減量)、乳化程度低">
+              ⛽ 船用柴油 (快速蒸發)
             </button>
           </div>
         </div>
@@ -257,6 +265,32 @@
             <div class="drift-item">
               <span class="drift-lbl">沿岸拍岸預警：</span>
               <span class="drift-val text-warning" id="spill-beaching-eta">評估中...</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- 5.2 油污風化過程與質量平衡監測 (Weathering: 蒸發/乳化/溶解/生物降解) -->
+        <div class="spill-status-box weathering-box" id="spill-weathering-box">
+          <div class="current-box-header">
+            <span class="current-box-title">🧪 風化過程與質量平衡 (Weathering)</span>
+            <span class="weather-oil-badge" id="weather-oil-badge">重質原油</span>
+          </div>
+          <div class="current-grid">
+            <div class="current-stat-item">
+              <span class="c-stat-lbl">蒸發損失 (Evap.)</span>
+              <span class="c-stat-val text-cyan" id="weather-evap">-- 噸 (0%)</span>
+            </div>
+            <div class="current-stat-item">
+              <span class="c-stat-lbl">溶解與生物降解</span>
+              <span class="c-stat-val text-cyan" id="weather-disp-bio">-- 噸 (0%)</span>
+            </div>
+            <div class="current-stat-item">
+              <span class="c-stat-lbl">乳化含水 / 體積膨脹</span>
+              <span class="c-stat-val text-warning" id="weather-emulsion">含水 0% (×1.0)</span>
+            </div>
+            <div class="current-stat-item">
+              <span class="c-stat-lbl">海面乳化總體積</span>
+              <span class="c-stat-val text-orange" id="weather-emulsion-vol">-- m³</span>
             </div>
           </div>
         </div>
