@@ -1621,18 +1621,27 @@ body {
   box-shadow: 0 0 8px rgba(245, 158, 11, 0.3);
 }
 
-/* 擴散物理模型選擇器 (菲式 / 拉格式) */
+/* 擴散物理模型選擇器 (淡綠色背景，菲式=黃色 / 拉格式=橘色) */
+.spill-model-section {
+  background: linear-gradient(135deg, #dcfce7, #bbf7d0);
+  border: 1.5px solid #4ade80;
+  border-radius: var(--radius-md);
+  padding: 6px 8px;
+}
+
 .spill-model-label {
   flex-wrap: nowrap;
   gap: 4px;
+  color: #14532d !important;
+  font-weight: 700;
 }
 
 .model-ref-tag {
   font-size: 0.55rem;
-  font-weight: 600;
-  color: #38bdf8;
-  background: rgba(14, 165, 233, 0.16);
-  border: 1px solid rgba(56, 189, 248, 0.35);
+  font-weight: 700;
+  color: #166534;
+  background: rgba(255, 255, 255, 0.72);
+  border: 1px solid #4ade80;
   padding: 1px 5px;
   border-radius: var(--radius-full);
   white-space: nowrap;
@@ -1646,8 +1655,7 @@ body {
 
 .spill-model-btn {
   padding: 4px 5px;
-  background: rgba(30, 41, 59, 0.8);
-  border: 1.5px solid rgba(148, 163, 184, 0.25);
+  border: 1.5px solid transparent;
   border-radius: var(--radius-sm);
   display: flex;
   flex-direction: column;
@@ -1656,7 +1664,6 @@ body {
   gap: 1px;
   cursor: pointer;
   transition: all var(--transition-fast);
-  color: #cbd5e1;
 }
 
 .spill-model-btn .model-name {
@@ -1668,34 +1675,56 @@ body {
 
 .spill-model-btn .model-sub {
   font-size: 0.54rem;
-  color: #94a3b8;
+  font-weight: 600;
   line-height: 1.1;
   white-space: nowrap;
 }
 
-.spill-model-btn:hover {
-  border-color: #38bdf8;
-  background: rgba(14, 165, 233, 0.18);
+/* 菲式模型：黃色 */
+.spill-model-btn[data-model="fay"] {
+  background: #fef08a;
+  border-color: #eab308;
+  color: #713f12;
+}
+.spill-model-btn[data-model="fay"] .model-sub {
+  color: #854d0e;
+}
+.spill-model-btn[data-model="fay"]:hover,
+.spill-model-btn[data-model="fay"].active {
+  background: #fde047;
+  border-color: #ca8a04;
+  color: #422006;
+  box-shadow: 0 0 10px rgba(234, 179, 8, 0.55);
 }
 
-.spill-model-btn.active {
-  background: linear-gradient(135deg, rgba(14, 165, 233, 0.32), rgba(37, 99, 235, 0.35));
-  border-color: #38bdf8;
+/* 拉格式粒子追蹤：橘色 */
+.spill-model-btn[data-model="lagrangian"] {
+  background: #fed7aa;
+  border-color: #f97316;
+  color: #7c2d12;
+}
+.spill-model-btn[data-model="lagrangian"] .model-sub {
+  color: #9a3412;
+}
+.spill-model-btn[data-model="lagrangian"]:hover,
+.spill-model-btn[data-model="lagrangian"].active {
+  background: #fb923c;
+  border-color: #ea580c;
   color: #ffffff;
-  box-shadow: 0 0 10px rgba(56, 189, 248, 0.4);
+  box-shadow: 0 0 10px rgba(249, 115, 22, 0.55);
 }
-
-.spill-model-btn.active .model-sub {
-  color: #bae6fd;
+.spill-model-btn[data-model="lagrangian"]:hover .model-sub,
+.spill-model-btn[data-model="lagrangian"].active .model-sub {
+  color: #ffedd5;
 }
 
 .lagrangian-wind-bar {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 6px;
-  padding: 5px 7px;
-  background: rgba(14, 165, 233, 0.12);
-  border: 1px solid rgba(56, 189, 248, 0.3);
+  padding: 5px 6px;
+  background: rgba(255, 255, 255, 0.55);
+  border: 1px solid #86efac;
   border-radius: var(--radius-sm);
 }
 
@@ -1708,18 +1737,18 @@ body {
 
 .wind-input-item label {
   font-size: 0.58rem;
-  font-weight: 600;
-  color: #7dd3fc;
+  font-weight: 700;
+  color: #166534;
   white-space: nowrap;
 }
 
 .wind-input-item input {
   width: 100%;
   padding: 2px 5px;
-  background: rgba(15, 23, 42, 0.85);
-  border: 1px solid rgba(56, 189, 248, 0.35);
+  background: #ffffff;
+  border: 1px solid #4ade80;
   border-radius: 4px;
-  color: #e0f2fe;
+  color: #14532d;
   font-size: 0.72rem;
   font-family: 'Courier New', Courier, monospace;
   font-weight: 700;
@@ -1727,8 +1756,8 @@ body {
 }
 
 .wind-input-item input:focus {
-  border-color: #38bdf8;
-  box-shadow: 0 0 6px rgba(56, 189, 248, 0.45);
+  border-color: #16a34a;
+  box-shadow: 0 0 6px rgba(34, 197, 94, 0.45);
 }
 
 .spill-vol-btn {
