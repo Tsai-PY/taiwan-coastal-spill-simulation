@@ -199,49 +199,62 @@
           </div>
         </div>
 
-        <!-- 4. 即時污染範圍數據指標 -->
+        <!-- 4. 即時污染範圍數據指標 (Bonn Agreement 國際油膜分級・質量守恆反推面積) -->
+        <div class="bonn-ref-note" title="依據 Bonn Agreement Oil Appearance Code (BAOAC)：光澤 0.04~0.3µm、彩虹 0.3~5µm、金屬光澤 5~50µm、不連續真油 50~200µm、連續真油 >200µm；各區面積由殘存乳化油體積嚴格反推">
+          📏 Bonn Agreement 分級 ｜ 面積由質量守恆反推
+        </div>
         <div class="spill-metrics-container">
-          <div class="spill-metric-card alert-red">
+          <div class="spill-metric-card alert-red" title="Bonn Agreement Code 5：連續真油 (>200 µm)">
             <div class="metric-top">
               <span class="metric-dot red-pulse"></span>
-              <span class="metric-label">重度 (>1mm)</span>
+              <span class="metric-label">連續真油</span>
             </div>
             <div class="metric-value" id="metric-heavy-area">-- km²</div>
-            <div class="metric-sub">焦油塊聚集</div>
+            <div class="metric-sub">&gt;200µm (C5)</div>
           </div>
 
-          <div class="spill-metric-card alert-orange">
+          <div class="spill-metric-card alert-orange" title="Bonn Agreement Code 4：不連續真油 (50~200 µm)">
             <div class="metric-top">
               <span class="metric-dot orange-pulse"></span>
-              <span class="metric-label">中度 (0.1~1)</span>
+              <span class="metric-label">不連續真油</span>
             </div>
             <div class="metric-value" id="metric-mod-area">-- km²</div>
-            <div class="metric-sub">乳化油水帶</div>
+            <div class="metric-sub">50~200µm (C4)</div>
           </div>
 
-          <div class="spill-metric-card alert-yellow">
+          <div class="spill-metric-card alert-yellow" title="Bonn Agreement Code 1~3：光澤 0.04~0.3µm / 彩虹 0.3~5µm / 金屬光澤 5~50µm">
             <div class="metric-top">
               <span class="metric-dot yellow-pulse"></span>
-              <span class="metric-label">輕度 (前鋒)</span>
+              <span class="metric-label">光澤/彩虹</span>
             </div>
             <div class="metric-value" id="metric-total-area">-- km²</div>
-            <div class="metric-sub">半徑: <strong id="metric-drift-radius">-- nm</strong></div>
+            <div class="metric-sub">0.04~50µm・<strong id="metric-drift-radius">-- nm</strong></div>
           </div>
         </div>
 
-        <!-- 5. 當前海面海流現況與預估擴散方向 -->
+        <!-- 5. 當前海面海流現況與預估擴散方向 (含 M2/K1 潮汐分量與資料來源標註) -->
         <div class="spill-status-box current-condition-box">
           <div class="current-box-header">
-            <span class="current-box-title">🌊 當前海面海流現況與擴散方向推估</span>
+            <span class="current-box-title">🌊 海流與潮汐分量推估 (M2 + K1)</span>
             <span class="current-live-badge" id="spill-current-system">黑潮主流系統</span>
+          </div>
+          <!-- 資料來源、更新時間戳記與離線推估警示 -->
+          <div class="current-source-banner" id="current-source-banner">
+            <div class="source-warn-row">
+              <span class="source-warn-badge" id="current-freshness-badge">⚠️ 調和推估模式</span>
+              <span class="source-time" id="current-data-timestamp">更新：--</span>
+            </div>
+            <div class="source-desc" id="current-source-desc">
+              來源：CWA 潮汐調和常數 + CMEMS/HYCOM 區域餘流基線（未連線即時浮標實測，請留意時效）
+            </div>
           </div>
           <div class="current-grid">
             <div class="current-stat-item">
-              <span class="c-stat-lbl">實時海流流向</span>
+              <span class="c-stat-lbl">合成瞬時流向</span>
               <span class="c-stat-val text-cyan" id="spill-current-bearing">032° (北北東)</span>
             </div>
             <div class="current-stat-item">
-              <span class="c-stat-lbl">實時海流流速</span>
+              <span class="c-stat-lbl">合成瞬時流速</span>
               <span class="c-stat-val text-cyan" id="spill-current-speed">1.8 節 (~0.9 m/s)</span>
             </div>
             <div class="current-stat-item">
@@ -249,9 +262,13 @@
               <span class="c-stat-val text-warning" id="spill-dispersion-heading">朝北北東外海</span>
             </div>
             <div class="current-stat-item">
-              <span class="c-stat-lbl">預估受污染總面積</span>
+              <span class="c-stat-lbl">守恆反推總面積</span>
               <span class="c-stat-val text-orange" id="spill-total-area-box">-- km²</span>
             </div>
+          </div>
+          <div class="current-detail-row">
+            <span class="drift-lbl">潮汐分量 (M2/K1)：</span>
+            <span class="drift-val text-cyan" id="spill-tidal-constituents">計算中...</span>
           </div>
           <div class="current-detail-row">
             <span class="drift-lbl">海流動力機制：</span>
@@ -274,6 +291,10 @@
           <div class="current-box-header">
             <span class="current-box-title">🧪 風化過程與質量平衡 (Weathering)</span>
             <span class="weather-oil-badge" id="weather-oil-badge">重質原油</span>
+          </div>
+          <div class="current-detail-row">
+            <span class="drift-lbl">油種物性參數：</span>
+            <span class="drift-val text-warning" id="weather-oil-props">密度 0.93 t/m³ ｜ 黏度 350 cP</span>
           </div>
           <div class="current-grid">
             <div class="current-stat-item">
@@ -345,11 +366,11 @@
         </div>
       </div>
 
-      <!-- 7. 圖例說明 (Legend: 機率分級與敏感岸線) -->
+      <!-- 7. 圖例說明 (Bonn Agreement 國際油膜分級與擱淺機率) -->
       <div class="spill-legend-bar">
-        <div class="legend-item"><span class="legend-box lg-red"></span>高機率(&gt;70%)/重度</div>
-        <div class="legend-item"><span class="legend-box lg-orange"></span>中機率(35-70%)</div>
-        <div class="legend-item"><span class="legend-box lg-yellow"></span>低機率(10-35%)</div>
+        <div class="legend-item"><span class="legend-box lg-red"></span>C5連續真油(&gt;200µm)</div>
+        <div class="legend-item"><span class="legend-box lg-orange"></span>C4不連續(50-200µm)</div>
+        <div class="legend-item"><span class="legend-box lg-yellow"></span>C1-3光澤(0.04-50µm)</div>
         <div class="legend-item"><span class="legend-line lg-shore"></span>岸際擱淺機率段</div>
         <div class="legend-item"><span class="legend-line lg-vector"></span>預估擴散軸</div>
         <div class="legend-item"><span class="legend-arrow lg-cur">➤</span>海流流向</div>

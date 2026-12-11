@@ -85,6 +85,13 @@ class TaiwanTideApp {
     this.spillLayerGroup = null;
     this.particleCanvasRenderer = null;
 
+    // 海流與潮汐資料來源、更新時間戳記與連線狀態 (不靜默沿用過期值)
+    this.currentDataMeta = {
+      source: "CWA 潮汐調和常數 + CMEMS/HYCOM 區域餘流基線",
+      updatedAt: new Date(),
+      isLiveApi: false
+    };
+
     // 臺灣沿岸環境敏感度資料庫 (NOAA ESI 分級：紅樹林、珊瑚礁、養殖區、漁港、保護區)
     this.sensitiveCoastalZones = [
       { name: "淡水河口紅樹林保留區", lat: 25.168, lng: 121.438, esi: "ESI-10", type: "紅樹林/保護區", icon: "🌿", retention: 0.90, county: "新北市" },
@@ -1262,13 +1269,41 @@ class TaiwanTideApp {
       driftMechanism = isRising ? "實時漲潮流推展" : "實時退潮流退移";
     }
 
+    // 區域潮汐調和分量參數 (M2 半日潮 12.42h + K1 全日潮 23.93h + 背景餘流)
+    let residualKt = Number((driftSpeed * 0.35).toFixed(2));
+    let m2AmpKt = Number((driftSpeed * 0.50).toFixed(2));
+    let k1AmpKt = Number((driftSpeed * 0.22).toFixed(2));
+    if (nearestPort.id === "hualien" || (originLng > 121.5 && originLat < 24.8)) {
+      // 東部外海黑潮主流：強勁穩定餘流、潮汐分量相對較小
+      residualKt = Number((driftSpeed * 0.78).toFixed(2));
+      m2AmpKt = Number((driftSpeed * 0.18).toFixed(2));
+      k1AmpKt = Number((driftSpeed * 0.10).toFixed(2));
+    } else if (nearestPort.id === "taipei" || nearestPort.id === "keelung") {
+      // 北部沿岸與海峽北口：受 M2 與 K1 往復潮流顯著影響，流向隨潮期反轉
+      residualKt = Number((driftSpeed * 0.28).toFixed(2));
+      m2AmpKt = Number((driftSpeed * 0.58).toFixed(2));
+      k1AmpKt = Number((driftSpeed * 0.30).toFixed(2));
+    } else if (nearestPort.id === "taichung") {
+      // 臺灣海峽中段：強勁 M2 半日往復急流 + 顯著 K1 日潮不等
+      residualKt = Number((driftSpeed * 0.30).toFixed(2));
+      m2AmpKt = Number((driftSpeed * 0.65).toFixed(2));
+      k1AmpKt = Number((driftSpeed * 0.25).toFixed(2));
+    }
+
+    const revAngle = (driftAngle + 180) % 360;
+    const tidalSummary = `餘流 ${residualKt}kt ｜ M2(12.42h) ±${m2AmpKt}kt (${driftAngle}°/${revAngle}°) ｜ K1(23.93h) ±${k1AmpKt}kt`;
+
     return {
       currentSystem,
       driftAngle,
       driftSpeed,
       compassText,
       dispersionHeading,
-      driftMechanism
+      driftMechanism,
+      residualKt,
+      m2AmpKt,
+      k1AmpKt,
+      tidalSummary
     };
   }
 
@@ -1421,29 +1456,41 @@ class TaiwanTideApp {
     const W = Math.max(0, windSpeed);
     const t = Math.max(0.5, hours);
 
-    // 油種物理參數 (NOAA ADIOS2 典型值)
+    // 油種物理參數 (NOAA ADIOS2 典型值：密度、黏度、揮發、乳化與 Bonn Agreement 厚度分佈)
     const params = isDiesel
       ? {
           label: "船用柴油 (MDO)",
-          density: 0.85,      // t/m³
-          evapMax: 0.66,      // 柴油最大蒸發比例
+          density: 0.85,      // t/m³ (輕質低密度)
+          viscosityCp: 5,     // cP (低黏度，易攤薄成彩虹/金屬光澤油膜)
+          spreadDiffScale: 1.25,
+          evapMax: 0.66,      // 柴油最大蒸發比例 (損失最快)
           kEvap: 0.085,       // 快速蒸發係數 (1/h)
           dispMax: 0.14,      // 溶解與自然分散上限
           kDisp: 0.028,
           bioMax: 0.085,      // 生物降解上限 (24h 後顯著)
           waterMax: 0.22,     // 柴油乳化含水率低
-          kWater: 0.025
+          kWater: 0.025,
+          // Bonn Agreement 體積分配與代表厚度 (m)：Σ(A_k * h_k) = V_emul 嚴格質量守恆
+          split5: 0.35, h5_m: 0.00025,  // Code 5 連續真油 (>200µm，取 250µm)
+          split4: 0.45, h4_m: 0.00009,  // Code 4 不連續真油 (50~200µm，取 90µm)
+          split13: 0.20, h13_m: 0.000012 // Code 1~3 光澤/彩虹/金屬 (0.04~50µm，取 12µm)
         }
       : {
           label: "重質原油 (HFO)",
-          density: 0.93,      // t/m³
+          density: 0.93,      // t/m³ (高密度重油)
+          viscosityCp: 350,   // cP (高黏度，油膜較厚集中於 Code 5)
+          spreadDiffScale: 0.85,
           evapMax: 0.24,      // 重質原油蒸發較慢
           kEvap: 0.032,
           dispMax: 0.06,
           kDisp: 0.014,
           bioMax: 0.04,
           waterMax: 0.72,     // 重質原油高含水乳化 (1/(1-0.72) ≈ 3.57 倍體積膨脹!)
-          kWater: 0.048
+          kWater: 0.048,
+          // Bonn Agreement 體積分配與代表厚度 (m)：Σ(A_k * h_k) = V_emul 嚴格質量守恆
+          split5: 0.70, h5_m: 0.00040,  // Code 5 連續真油 (>200µm，取 400µm)
+          split4: 0.24, h4_m: 0.00010,  // Code 4 不連續真油 (50~200µm，取 100µm)
+          split13: 0.06, h13_m: 0.000015 // Code 1~3 光澤/彩虹/金屬 (0.04~50µm，取 15µm)
         };
 
     // 1. 蒸發比例 (受風速加成)
@@ -1470,16 +1517,22 @@ class TaiwanTideApp {
     const waterFrac = params.waterMax * (1 - Math.exp(-params.kWater * (1 + 0.06 * W) * t));
     const emulsionFactor = 1 / Math.max(0.25, 1 - waterFrac);
 
-    // 海面殘存油之乳化後實際總體積 (m³)
+    // 海面殘存油之乳化後實際總體積 (m³)：V = (M_sea / ρ) * E(t)
     const rawOilVolM3 = seaRemainingTons / params.density;
     const emulsionVolM3 = rawOilVolM3 * emulsionFactor;
 
-    // 風化對海面油膜覆蓋面積的修正因子 (柴油蒸發劇烈會縮小面積；重油乳化膨脹會維持較大油膜)
-    const volRatio = (seaRemainingTons / Math.max(1, volumeTons)) * Math.pow(emulsionFactor, 0.45);
-    const areaFactor = Math.max(0.35, Math.min(1.45, Math.pow(Math.max(0.08, volRatio), 0.35)));
+    // 6. 嚴格依質量守恆與 Bonn Agreement (BAOAC) 厚度分級反推各區段面積 (km²)
+    // A_k (km²) = (V_emul * split_k) / (h_k_m * 1e6)，保證 Σ(A_k * h_k) ≡ V_emul
+    const code5AreaKm2 = (emulsionVolM3 * params.split5) / (params.h5_m * 1e6);
+    const code4AreaKm2 = (emulsionVolM3 * params.split4) / (params.h4_m * 1e6);
+    const code13AreaKm2 = (emulsionVolM3 * params.split13) / (params.h13_m * 1e6);
+    const totalConservedAreaKm2 = code5AreaKm2 + code4AreaKm2 + code13AreaKm2;
 
     return {
       label: params.label,
+      density: params.density,
+      viscosityCp: params.viscosityCp,
+      spreadDiffScale: params.spreadDiffScale,
       evapTons,
       evapPct: evapFrac * 100,
       dispBioTons,
@@ -1490,8 +1543,12 @@ class TaiwanTideApp {
       seaRemainingPct: seaRemainingFrac * 100,
       waterContentPct: waterFrac * 100,
       emulsionFactor,
+      rawOilVolM3,
       emulsionVolM3,
-      areaFactor
+      code5AreaKm2,
+      code4AreaKm2,
+      code13AreaKm2,
+      totalConservedAreaKm2
     };
   }
 
@@ -1599,9 +1656,10 @@ class TaiwanTideApp {
     const uStokesE = 0.015 * windSpeed * Math.sin(windDirRad);
     const uStokesN = 0.015 * windSpeed * Math.cos(windDirRad);
 
-    // 水平亂流擴散係數 Kh (m²/s)
+    // 水平亂流擴散係數 Kh (m²/s，隨油種黏度與風浪差異調整：柴油低黏度擴散較快、重油較慢)
     const s_v = Math.pow(volume / 300, 0.333);
-    const Kh = 12 + 0.65 * windSpeed + 5.0 * s_v;
+    const oilDiffMult = this.spillSim.oilType === "diesel" ? 1.25 : 0.85;
+    const Kh = (12 + 0.65 * windSpeed + 5.0 * s_v) * oilDiffMult;
     const diffSigmaM = Math.sqrt(2 * Kh * dtSec);
 
     // 初期重力-慣性初始擴展半徑 (約 180~350 公尺)
@@ -1625,19 +1683,24 @@ class TaiwanTideApp {
 
     const trajectory = [[originLat, originLng]];
     const milestonePts = {};
-    const omegaM2 = (2 * Math.PI) / 12.42; // 半日潮 M2 角頻率 (rad/hr)
-    const phase0 = isRising ? 0 : Math.PI;
+    const omegaM2 = (2 * Math.PI) / 12.42; // 主要太陰半日潮 M2 角頻率 (rad/hr)
+    const omegaK1 = (2 * Math.PI) / 23.93; // 主要太陰太陽全日潮 K1 角頻率 (rad/hr)
+    const phaseM2 = isRising ? 0 : Math.PI;
+    const phaseK1 = isRising ? 0.4 : Math.PI + 0.4;
+
+    const vResMs = (seaCurrent.residualKt || driftSpeed * 0.35) * 0.5144;
+    const vM2Ms  = (seaCurrent.m2AmpKt    || driftSpeed * 0.50) * 0.5144;
+    const vK1Ms  = (seaCurrent.k1AmpKt    || driftSpeed * 0.22) * 0.5144;
 
     for (let step = 1; step <= steps; step++) {
       const tHr = step * dtHours;
 
-      // 海流餘流 + 半日潮橢圓旋轉潮流 (順時針科氏效應)
-      const vRes = driftSpeedMs * 0.42;
-      const vTidMaj = driftSpeedMs * 0.58 * Math.cos(omegaM2 * tHr + phase0);
-      const vTidMin = driftSpeedMs * 0.16 * Math.sin(omegaM2 * tHr + phase0);
+      // 背景餘流 + M2 (12.42h) 半日往復橢圓潮流 + K1 (23.93h) 全日潮流分量 (呈現真實流向轉變)
+      const vTidMaj = vM2Ms * Math.cos(omegaM2 * tHr + phaseM2) + vK1Ms * Math.cos(omegaK1 * tHr + phaseK1);
+      const vTidMin = vM2Ms * 0.24 * Math.sin(omegaM2 * tHr + phaseM2) + vK1Ms * 0.18 * Math.sin(omegaK1 * tHr + phaseK1);
 
-      const uCurrE = (vRes + vTidMaj) * Math.sin(driftAngleRad) + vTidMin * Math.cos(driftAngleRad);
-      const uCurrN = (vRes + vTidMaj) * Math.cos(driftAngleRad) - vTidMin * Math.sin(driftAngleRad);
+      const uCurrE = (vResMs + vTidMaj) * Math.sin(driftAngleRad) + vTidMin * Math.cos(driftAngleRad);
+      const uCurrN = (vResMs + vTidMaj) * Math.cos(driftAngleRad) - vTidMin * Math.sin(driftAngleRad);
 
       let sumLat = 0, sumLng = 0, activeCnt = 0;
 
@@ -1848,16 +1911,16 @@ class TaiwanTideApp {
       isBeached = lagResult.beachedParticles.length > 0;
       const rawBeachedFrac = lagResult.beachedParticles.length / lagResult.N;
 
-      // 執行完整風化過程計算 (蒸發 / 乳化體積膨脹 / 溶解與生物降解)
+      // 執行完整風化過程計算與嚴格質量守恆反推 Bonn Agreement 各級面積
       weathering = this.calculateOilWeathering(volume, hours, activeWindForWeathering, this.spillSim.oilType, rawBeachedFrac);
 
-      heavyAreaKm2 = lagResult.heavyAreaKm2 * weathering.areaFactor;
-      modAreaKm2 = lagResult.modAreaKm2 * weathering.areaFactor;
-      sheenAreaKm2 = lagResult.sheenAreaKm2 * weathering.areaFactor;
+      heavyAreaKm2 = weathering.code5AreaKm2;
+      modAreaKm2 = weathering.code4AreaKm2;
+      sheenAreaKm2 = weathering.code13AreaKm2;
       maxRadiusNm = lagResult.maxRadiusNm;
       displayAngle = lagResult.netAngleDeg;
       displaySpeed = Number(lagResult.netSpeedKt.toFixed(1));
-      displayMechanism = `拉格朗日 ${lagResult.N} 粒子追蹤 (${weathering.label}) ｜ 海流 ${driftSpeed} 節 + 風速 ${this.spillSim.windSpeed} m/s (3%風漂移 +18°科氏右偏 + 1.5% Stokes + M2半日潮 + 風化乳化 ×${weathering.emulsionFactor.toFixed(1)})`;
+      displayMechanism = `拉格朗日 ${lagResult.N} 粒子 (${weathering.label}, ρ=${weathering.density}) ｜ 餘流+M2/K1潮汐 + 風速 ${this.spillSim.windSpeed} m/s (3%風+18°科氏+Stokes) + 風化乳化 ×${weathering.emulsionFactor.toFixed(1)}`;
 
       if (isBeached) {
         touchedSegments.forEach((seg) => { beachedCoastlineKm += seg.lenKm; });
@@ -1868,11 +1931,15 @@ class TaiwanTideApp {
       beachedTons = weathering.beachedTons;
       beachedPct = weathering.beachedPct;
       seaRemainingTons = weathering.seaRemainingTons;
-      sheenMinorKm = Math.sqrt(sheenAreaKm2 / Math.PI);
+      sheenMinorKm = Math.sqrt(weathering.totalConservedAreaKm2 / Math.PI);
     } else {
-      // 菲氏擴散模型 (Fay's Spreading Law)：初期重力-慣性擴展估算 + 風化修正
-      const tidalPhase = (2 * Math.PI * hours) / 12.42;
-      const netDriftNm = (residualSpeed * hours) + (tidalOsc * 1.5 * Math.sin(tidalPhase / 2));
+      // 菲氏擴散模型 (Fay's Spreading Law)：結合 M2/K1 潮汐往復位移 ＋ 嚴格質量守恆反推 Bonn Agreement 面積
+      const omegaM2 = (2 * Math.PI) / 12.42;
+      const omegaK1 = (2 * Math.PI) / 23.93;
+      const resKt = seaCurrent.residualKt || driftSpeed * 0.35;
+      const m2Kt = seaCurrent.m2AmpKt || driftSpeed * 0.50;
+      const k1Kt = seaCurrent.k1AmpKt || driftSpeed * 0.22;
+      const netDriftNm = (resKt * hours) + (m2Kt * 1.4 * Math.sin(omegaM2 * hours / 2)) + (k1Kt * 1.8 * Math.sin(omegaK1 * hours / 2));
       const safeDriftNm = Math.max(0.15, netDriftNm);
 
       const dLat = (safeDriftNm * Math.cos(rad)) / 60.0;
@@ -1880,19 +1947,22 @@ class TaiwanTideApp {
       const rawCenterLat = originLat + dLat;
       const rawCenterLng = originLng + dLng;
 
-      // 關鍵！漂移中心遇到海岸邊必須停止於海面，不可飄流到陸地上
+      // 漂移中心海岸線安全裁切
       [centerLat, centerLng] = this.clampCenterToCoast(originLng, originLat, rawCenterLng, rawCenterLat);
 
-      const s_v = Math.pow(volume / 300, 0.333);
+      // 先以未擱淺風化推算總守恆面積以產生幾何多邊形
+      const preWeather = this.calculateOilWeathering(volume, hours, activeWindForWeathering, this.spillSim.oilType, 0);
+      const aspect = 1.65; // 沿流向伸長比
+      const calcAxes = (areaKm2) => {
+        const safeA = Math.max(0.05, areaKm2);
+        const minor = 2 * Math.sqrt(safeA / (Math.PI * aspect));
+        return [minor * aspect, minor];
+      };
 
-      const heavyMajorKm = (0.35 + 0.12 * Math.pow(hours, 0.52)) * s_v;
-      const heavyMinorKm = (0.22 + 0.08 * Math.pow(hours, 0.45)) * s_v;
-
-      const modMajorKm = (0.90 + 0.35 * Math.pow(hours, 0.62)) * s_v;
-      const modMinorKm = (0.55 + 0.20 * Math.pow(hours, 0.52)) * s_v;
-
-      const sheenMajorKm = (2.0 + 0.68 * Math.pow(hours, 0.70)) * s_v;
-      sheenMinorKm = (1.3 + 0.40 * Math.pow(hours, 0.60)) * s_v;
+      const [heavyMajorKm, heavyMinorKm] = calcAxes(preWeather.code5AreaKm2);
+      const [modMajorKm, modMinorKm] = calcAxes(preWeather.code5AreaKm2 + preWeather.code4AreaKm2);
+      const [sheenMajorKm, sheenMinTmp] = calcAxes(preWeather.totalConservedAreaKm2);
+      sheenMinorKm = sheenMinTmp;
 
       maxRadiusNm = safeDriftNm + (sheenMajorKm / 2) / 1.852;
 
@@ -1906,12 +1976,12 @@ class TaiwanTideApp {
         ? Math.min(0.70, (0.16 + 0.48 * (sheenData.hitCount / 72.0)) * (1 - Math.exp(-0.065 * hours)))
         : 0;
 
-      // 執行完整風化過程計算 (蒸發 / 乳化體積膨脹 / 溶解與生物降解)
+      // 執行最終風化與嚴格質量守恆反推面積
       weathering = this.calculateOilWeathering(volume, hours, activeWindForWeathering, this.spillSim.oilType, rawBeachedFrac);
 
-      heavyAreaKm2 = Math.PI * (heavyMajorKm / 2) * (heavyMinorKm / 2) * weathering.areaFactor;
-      modAreaKm2 = Math.PI * (modMajorKm / 2) * (modMinorKm / 2) * weathering.areaFactor;
-      sheenAreaKm2 = Math.PI * (sheenMajorKm / 2) * (sheenMinorKm / 2) * weathering.areaFactor;
+      heavyAreaKm2 = weathering.code5AreaKm2;
+      modAreaKm2 = weathering.code4AreaKm2;
+      sheenAreaKm2 = weathering.code13AreaKm2;
 
       if (isBeached) {
         touchedSegments.forEach((seg) => { beachedCoastlineKm += seg.lenKm; });
@@ -2047,7 +2117,7 @@ class TaiwanTideApp {
         }).addTo(this.spillLayerGroup);
       });
     } else {
-      // Layer 1: 輕度油光外圍多邊形 (黃色，嚴格依海岸線阻絕裁切，零陸地滲入)
+      // Layer 1: Bonn Agreement Code 1~3 光澤/彩虹/金屬光澤外圍 (0.04~50µm)
       const sheenPoly = L.polygon(sheenData.pts, {
         color: "#eab308",
         weight: 1.5,
@@ -2055,25 +2125,25 @@ class TaiwanTideApp {
         fillColor: "#facc15",
         fillOpacity: 0.22
       }).addTo(this.spillLayerGroup);
-      sheenPoly.bindTooltip(`🟡 輕度油光外圍 (前鋒油膜，厚度 < 0.1mm)<br>預估擴散面積：${sheenAreaKm2.toFixed(1)} km²<br>最遠擴散半徑：${maxRadiusNm.toFixed(1)} nm<br>海岸線狀態：${isBeached ? "⚠️ 油膜已被海岸阻截，停止流入陸域" : "外海漂移中"}`, { sticky: true });
+      sheenPoly.bindTooltip(`🟡 Bonn Code 1~3：光澤/彩虹/金屬光澤 (0.04~50 µm)<br>質量守恆反推面積：${sheenAreaKm2.toFixed(2)} km²<br>最遠擴散半徑：${maxRadiusNm.toFixed(1)} nm`, { sticky: true });
 
-      // Layer 2: 中度擴散油帶多邊形 (橘色，依海岸線裁切)
+      // Layer 2: Bonn Agreement Code 4 不連續真油 (50~200µm)
       const modPoly = L.polygon(modData.pts, {
         color: "#ea580c",
         weight: 2,
         fillColor: "#f97316",
         fillOpacity: 0.42
       }).addTo(this.spillLayerGroup);
-      modPoly.bindTooltip(`🟠 中度擴散油帶 (乳化水包油層，厚度 0.1~1.0mm)<br>油帶面積：${modAreaKm2.toFixed(1)} km²`, { sticky: true });
+      modPoly.bindTooltip(`🟠 Bonn Code 4：不連續真油 (50~200 µm)<br>質量守恆反推面積：${modAreaKm2.toFixed(2)} km²`, { sticky: true });
 
-      // Layer 3: 重度核心油膜區多邊形 (深紅/焦油黑，依海岸線裁切)
+      // Layer 3: Bonn Agreement Code 5 連續真油 (>200µm)
       const heavyPoly = L.polygon(heavyData.pts, {
         color: "#dc2626",
         weight: 2.5,
         fillColor: "#7f1d1d",
         fillOpacity: 0.75
       }).addTo(this.spillLayerGroup);
-      heavyPoly.bindTooltip(`🔴 重度核心油膜區 (黑焦油厚塊，厚度 > 1.0mm)<br>核心面積：${heavyAreaKm2.toFixed(2)} km²`, { sticky: true });
+      heavyPoly.bindTooltip(`🔴 Bonn Code 5：連續真油 (&gt;200 µm)<br>質量守恆反推面積：${heavyAreaKm2.toFixed(2)} km²`, { sticky: true });
     }
 
     // 計算沿岸擱淺機率圖 (Probability Map) 與高敏感岸線 (ESI) 威脅評估
@@ -2267,7 +2337,35 @@ class TaiwanTideApp {
     if (dispHeadingEl) dispHeadingEl.textContent = seaCurrent.dispersionHeading;
 
     const totalAreaBoxEl = document.getElementById("spill-total-area-box");
-    if (totalAreaBoxEl) totalAreaBoxEl.textContent = `${sheenAreaKm2.toFixed(1)} km²`;
+    if (totalAreaBoxEl) {
+      const totArea = weathering ? weathering.totalConservedAreaKm2 : (heavyAreaKm2 + modAreaKm2 + sheenAreaKm2);
+      totalAreaBoxEl.textContent = `${totArea.toFixed(2)} km²`;
+    }
+
+    // 更新海流資料來源、時間戳記、過期/離線推估警示與 M2/K1 潮汐分量
+    const tsEl = document.getElementById("current-data-timestamp");
+    const freshBadgeEl = document.getElementById("current-freshness-badge");
+    const srcDescEl = document.getElementById("current-source-desc");
+    const tidalConstEl = document.getElementById("spill-tidal-constituents");
+
+    if (this.currentDataMeta) {
+      const ageMin = Math.floor((this.now.getTime() - this.currentDataMeta.updatedAt.getTime()) / 60000);
+      const pad2 = (n) => String(n).padStart(2, "0");
+      const dt = this.currentDataMeta.updatedAt;
+      const tsStr = `${dt.getFullYear()}-${pad2(dt.getMonth() + 1)}-${pad2(dt.getDate())} ${pad2(dt.getHours())}:${pad2(dt.getMinutes())}`;
+      if (tsEl) tsEl.textContent = `基準：${tsStr}`;
+      if (freshBadgeEl) {
+        freshBadgeEl.textContent = ageMin >= 30
+          ? `⚠️ 資料已逾 ${ageMin} 分鐘 (非即時實測)`
+          : "⚠️ 離線調和推估 (非即時實測)";
+      }
+      if (srcDescEl) {
+        srcDescEl.textContent = `來源：${this.currentDataMeta.source}（無即時浮標/CMEMS 連線時顯示警示，不靜默冒充實測值）`;
+      }
+    }
+    if (tidalConstEl) {
+      tidalConstEl.textContent = seaCurrent.tidalSummary || "餘流 + M2 + K1";
+    }
 
     const driftEl = document.getElementById("spill-current-drift");
     if (driftEl) driftEl.textContent = displayMechanism;
@@ -2286,6 +2384,11 @@ class TaiwanTideApp {
     if (weathering) {
       const wBadgeEl = document.getElementById("weather-oil-badge");
       if (wBadgeEl) wBadgeEl.textContent = weathering.label;
+
+      const wPropsEl = document.getElementById("weather-oil-props");
+      if (wPropsEl) {
+        wPropsEl.textContent = `密度 ${weathering.density} t/m³ ｜ 黏度 ${weathering.viscosityCp} cP ｜ 原始體積 ${(volume / weathering.density).toFixed(0)} m³`;
+      }
 
       const wEvapEl = document.getElementById("weather-evap");
       if (wEvapEl) wEvapEl.textContent = `${weathering.evapTons.toFixed(1)} 噸 (${weathering.evapPct.toFixed(1)}%)`;

@@ -1915,6 +1915,55 @@ body {
   color: #64748b;
 }
 
+.bonn-ref-note {
+  font-size: 0.58rem;
+  color: #94a3b8;
+  text-align: left;
+  margin-bottom: -6px;
+  line-height: 1.2;
+}
+
+.current-source-banner {
+  background: rgba(245, 158, 11, 0.12);
+  border: 1px solid rgba(251, 191, 36, 0.38);
+  border-radius: 4px;
+  padding: 4px 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.source-warn-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.source-warn-badge {
+  font-size: 0.56rem;
+  font-weight: 700;
+  color: #fde68a;
+  background: rgba(245, 158, 11, 0.25);
+  border: 1px solid rgba(251, 191, 36, 0.5);
+  padding: 0 5px;
+  border-radius: var(--radius-full);
+  white-space: nowrap;
+}
+
+.source-time {
+  font-size: 0.56rem;
+  color: #cbd5e1;
+  font-family: 'Courier New', Courier, monospace;
+}
+
+.source-desc {
+  font-size: 0.56rem;
+  color: #fde68a;
+  line-height: 1.25;
+}
+
 .spill-metrics-container {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
@@ -2746,7 +2795,56 @@ body {
   }
 
   /* 幾何面積與岸際監測卡片文字微調 */
-  .spill-metrics-container {
+  .bonn-ref-note {
+  font-size: 0.58rem;
+  color: #94a3b8;
+  text-align: left;
+  margin-bottom: -6px;
+  line-height: 1.2;
+}
+
+.current-source-banner {
+  background: rgba(245, 158, 11, 0.12);
+  border: 1px solid rgba(251, 191, 36, 0.38);
+  border-radius: 4px;
+  padding: 4px 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.source-warn-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.source-warn-badge {
+  font-size: 0.56rem;
+  font-weight: 700;
+  color: #fde68a;
+  background: rgba(245, 158, 11, 0.25);
+  border: 1px solid rgba(251, 191, 36, 0.5);
+  padding: 0 5px;
+  border-radius: var(--radius-full);
+  white-space: nowrap;
+}
+
+.source-time {
+  font-size: 0.56rem;
+  color: #cbd5e1;
+  font-family: 'Courier New', Courier, monospace;
+}
+
+.source-desc {
+  font-size: 0.56rem;
+  color: #fde68a;
+  line-height: 1.25;
+}
+
+.spill-metrics-container {
     gap: 4px;
   }
   .spill-metric-card {
