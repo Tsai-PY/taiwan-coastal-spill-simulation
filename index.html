@@ -2,7 +2,7 @@
 <html lang="zh-Hant-TW">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>台灣沿海船難海污模擬系統 ｜ 海流現況與擴散推演</title>
   
   <!-- Leaflet CSS (Local offline bundle with CDN fallback) -->
@@ -25,7 +25,7 @@
       <div class="brand-titles">
         <h1>
           台灣沿海船難海污模擬系統
-          <span class="badge-rule">海流現況與擴散推演</span>
+          <span class="badge-rule">模擬推演・非官方預警</span>
         </h1>
       </div>
     </div>
@@ -49,9 +49,9 @@
 
     <!-- 右側即時時鐘與海流推演運算狀態 -->
     <div class="header-status-section">
-      <div class="cwa-status-pill" title="即時洋流動力學與海難擴散模擬中">
+      <div class="cwa-status-pill" title="本系統為物理模擬推演，非官方預警，不得作為緊急決策依據">
         <div class="live-pulse-dot"></div>
-        <span>即時海流動力學推演中</span>
+        <span>模擬推演模式（非官方預警）</span>
       </div>
 
       <div class="live-clock-card">
@@ -280,8 +280,8 @@
               <span class="drift-val text-cyan" id="spill-drift-center-coords">25.2150°N, 121.3420°E</span>
             </div>
             <div class="drift-item">
-              <span class="drift-lbl">沿岸拍岸預警：</span>
-              <span class="drift-val text-warning" id="spill-beaching-eta">評估中...</span>
+              <span class="drift-lbl">岸際接觸推估：</span>
+              <span class="drift-val text-warning" id="spill-beaching-eta">推算中...</span>
             </div>
           </div>
         </div>
@@ -345,35 +345,41 @@
             <span class="drift-val text-cyan" id="coastal-impact-locations">油團尚處外海，暫無高敏感岸線威脅</span>
           </div>
           <div class="current-detail-row">
-            <span class="drift-lbl">敏感岸線優先佈防指引：</span>
-            <span class="drift-val" id="coastal-cleanup-action">依擱淺機率圖與岸線環境敏感度 (ESI)，優先針對紅樹林、珊瑚礁、養殖區與漁港進行預警佈防。</span>
+            <span class="drift-lbl">敏感岸線優先佈防參考：</span>
+            <span class="drift-val" id="coastal-cleanup-action">依擱淺機率圖與岸線環境敏感度 (ESI)，模擬評估紅樹林、珊瑚礁、養殖區與漁港之優先佈防順序。</span>
           </div>
         </div>
       </div>
     </div>
 
     <!-- ==========================================================================
-         右下角獨立浮動面板：海保署應變指引與圖例說明 (Floating Advisory & Legend)
+         右下角獨立浮動面板：模擬參考建議、免責聲明與色盲友善圖例
          ========================================================================== -->
-    <aside class="spill-floating-info" id="spill-floating-info" style="display: flex;">
-      <!-- 6. 海事緊急應變處置決策指引 -->
+    <aside class="spill-floating-info" id="spill-floating-info" style="display: flex;" aria-label="模擬推演說明與圖例">
+      <!-- 6. 模擬參考應變建議與非官方免責聲明 -->
       <div class="spill-advisory-box">
         <div class="spill-advisory-title">
-          <span>🛡️ 海委會海保署海洋污染應變指引</span>
+          <span>📋 模擬推演參考建議（非官方預警）</span>
         </div>
         <div class="spill-advisory-text" id="spill-advisory-text">
-          建議港口主航道入口預置防污攔油索，並派遣汲油船於重度油帶上風處作業...
+          模擬情境參考：評估於主航道入口佈設防污攔油索與汲油作業...
+        </div>
+        <div class="spill-disclaimer-note">
+          ⚠️ 本系統僅供模擬推演參考，<strong>非官方預警，不得作為緊急決策依據</strong>；官方資訊請查證主管機關
+          <a href="https://www.oca.gov.tw/" target="_blank" rel="noopener noreferrer">海洋委員會海洋保育署 (OCA)</a>
+          與
+          <a href="https://www.cwa.gov.tw/" target="_blank" rel="noopener noreferrer">交通部中央氣象署 (CWA)</a>。
         </div>
       </div>
 
-      <!-- 7. 圖例說明 (Bonn Agreement 國際油膜分級與擱淺機率) -->
-      <div class="spill-legend-bar">
-        <div class="legend-item"><span class="legend-box lg-red"></span>C5連續真油(&gt;200µm)</div>
-        <div class="legend-item"><span class="legend-box lg-orange"></span>C4不連續(50-200µm)</div>
-        <div class="legend-item"><span class="legend-box lg-yellow"></span>C1-3光澤(0.04-50µm)</div>
-        <div class="legend-item"><span class="legend-line lg-shore"></span>岸際擱淺機率段</div>
-        <div class="legend-item"><span class="legend-line lg-vector"></span>預估擴散軸</div>
-        <div class="legend-item"><span class="legend-arrow lg-cur">➤</span>海流流向</div>
+      <!-- 7. 圖例說明 (Bonn Agreement 分級・色盲友善紋理與代碼) -->
+      <div class="spill-legend-bar" aria-label="油膜厚度與機率圖例">
+        <div class="legend-item"><span class="legend-box lg-red" aria-hidden="true"></span><strong>C5</strong> 連續真油(&gt;200µm)</div>
+        <div class="legend-item"><span class="legend-box lg-orange" aria-hidden="true"></span><strong>C4</strong> 不連續(50-200µm)</div>
+        <div class="legend-item"><span class="legend-box lg-yellow" aria-hidden="true"></span><strong>C1-3</strong> 光澤(0.04-50µm)</div>
+        <div class="legend-item"><span class="legend-line lg-shore" aria-hidden="true"></span>岸際機率(實高/虛中/點低)</div>
+        <div class="legend-item"><span class="legend-line lg-vector" aria-hidden="true"></span>預估擴散軸</div>
+        <div class="legend-item"><span class="legend-arrow lg-cur" aria-hidden="true">➤</span>海流流向</div>
       </div>
     </aside>
 

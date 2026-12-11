@@ -2017,18 +2017,18 @@ class TaiwanTideApp {
       beachingEta = `約 ${estHours} 小時後接觸沿岸 (距岸約 ${distToCoastNm.toFixed(1)} 海浬)`;
     }
 
-    // 8. 海事防污應變決策指引
+    // 8. 模擬情境應變參考建議 (非官方指引，實際作業以海洋委員會海洋保育署公告為準)
     let boomAdvice = "";
     let opAdvice = "";
     if (volume <= 50) {
-      boomAdvice = "建議港口航道佈設 600 公尺港灣型防污攔油索。";
-      opAdvice = "派遣港勤除污艇 2 艘、汲油器 2 組展開油膜圍捕；嚴禁於近岸水淺處使用化學分散劑。";
+      boomAdvice = "模擬參考：可評估於港灣航道佈設約 600 公尺防污攔油索。";
+      opAdvice = "模擬建議配置除污艇與汲油器進行油膜圍捕；近岸淺水區應審慎避免使用化學分散劑。";
     } else if (volume <= 300) {
-      boomAdvice = "建議於商港防波堤主航道佈設 1,200 公尺雙層高強度防污攔油索。";
-      opAdvice = "海保署調派大型汲油船進駐，於重度油帶上風處作業；發布港灣航行通告實施船舶分流。";
+      boomAdvice = "模擬參考：可評估於防波堤主航道佈設約 1,200 公尺雙層防污攔油索。";
+      opAdvice = "模擬建議於重度油帶上風處進行汲油作業，並配合主管機關航行通告實施分流。";
     } else {
-      boomAdvice = "重大海難一級開設！調度全臺聯防物資，佈設 2,500 公尺外海充氣式抗浪攔油索。";
-      opAdvice = "全港航道實施緊急管制，調集跨區汲油船隊與自吸式吸油索，優先圍阻阻絕油污進入濕地與養殖區。";
+      boomAdvice = "模擬參考：重大外洩情境，可評估跨區調度約 2,500 公尺外海抗浪攔油索。";
+      opAdvice = "模擬建議優先圍阻阻絕油污進入紅樹林濕地、珊瑚礁與養殖區等高敏感岸線。";
     }
 
     // ==========================================
@@ -2158,17 +2158,19 @@ class TaiwanTideApp {
       weathering
     );
 
-    // Layer 3.5: 繪製沿岸擱淺機率圖 (分級色帶：紅≥70% / 橘35-69% / 黃10-34%) 與 ESI 敏感岸線標記
+    // Layer 3.5: 繪製沿岸擱淺機率圖 (色盲友善：同時以顏色＋線型區分：實線≥70% / 虛線35-69% / 點線10-34%)
     if (coastalProb.probSegments.length > 0) {
       coastalProb.probSegments.forEach(({ seg, probPct, esiInfo }) => {
         const lineColor = probPct >= 70 ? "#dc2626" : (probPct >= 35 ? "#f97316" : "#facc15");
         const lineWeight = probPct >= 70 ? 6.5 : (probPct >= 35 ? 5.0 : 3.5);
+        const lineDash = probPct >= 70 ? null : (probPct >= 35 ? "10, 5" : "3, 5");
         const riskLabel = probPct >= 70 ? "高擱淺機率" : (probPct >= 35 ? "中擱淺機率" : "低度潛在機率");
 
         L.polyline([[seg.p1[1], seg.p1[0]], [seg.p2[1], seg.p2[0]]], {
           color: lineColor,
           weight: lineWeight,
-          opacity: probPct >= 70 ? 0.95 : 0.82,
+          dashArray: lineDash,
+          opacity: probPct >= 70 ? 0.95 : 0.85,
           className: probPct >= 70 ? "beached-shore-line" : ""
         }).bindTooltip(
           `🏖️ 岸際擱淺機率圖 ｜ ${seg.county}<br>` +
@@ -2436,8 +2438,8 @@ class TaiwanTideApp {
           ? "coastal-contact-badge contact-danger"
           : "coastal-contact-badge contact-safe";
         coastalStatusBadge.textContent = isHighRisk
-          ? `🚨 高擱淺機率 (${maxP}%)`
-          : (isMedRisk ? `⚠️ 中度擱淺風險 (${maxP}%)` : `🟡 潛在擱淺預警 (${maxP}%)`);
+          ? `🔴 高擱淺機率 (${maxP}%)`
+          : (isMedRisk ? `🟠 中度擱淺機率 (${maxP}%)` : `🟡 低度潛在機率 (${maxP}%)`);
       }
       if (coastalStateEl) {
         const cls = isHighRisk ? "text-red" : (isMedRisk ? "text-orange" : "text-warning");
@@ -2473,7 +2475,7 @@ class TaiwanTideApp {
       }
       if (coastalLocEl) coastalLocEl.textContent = "油團尚處外海，暫無高敏感岸線威脅";
       if (coastalActionEl) {
-        coastalActionEl.textContent = "持續監控海流、風場與擱淺機率圖演變；於迎流向之紅樹林、珊瑚礁、養殖區及漁港口門維持預警戒備。";
+        coastalActionEl.textContent = "持續觀察模擬海流、風場與擱淺機率圖演變；實際防救作業請依主管機關海洋委員會海洋保育署公告辦理。";
       }
     }
 

@@ -2014,17 +2014,23 @@ body {
 
 .metric-dot.red-pulse {
   background: #991b1b;
-  border: 1px solid #ef4444;
+  border: 1.5px solid #ef4444;
 }
 
 .metric-dot.orange-pulse {
-  background: #c2410c;
-  border: 1px solid #f97316;
+  background: repeating-linear-gradient(
+    45deg,
+    #c2410c,
+    #c2410c 2px,
+    #fdba74 2px,
+    #fdba74 4px
+  );
+  border: 1.5px solid #f97316;
 }
 
 .metric-dot.yellow-pulse {
-  background: #a16207;
-  border: 1px solid #eab308;
+  background: rgba(250, 204, 21, 0.25);
+  border: 1.5px dashed #eab308;
 }
 
 .metric-label {
@@ -2210,6 +2216,20 @@ body {
   line-height: 1.35;
 }
 
+.spill-disclaimer-note {
+  font-size: 0.58rem;
+  color: #fde68a;
+  line-height: 1.3;
+  margin-top: 2px;
+  padding-top: 3px;
+  border-top: 1px dashed rgba(251, 191, 36, 0.3);
+}
+
+.spill-disclaimer-note a {
+  color: #7dd3fc;
+  text-decoration: underline;
+}
+
 .spill-legend-bar {
   display: flex;
   align-items: center;
@@ -2237,9 +2257,24 @@ body {
   border-radius: 2px;
 }
 
-.legend-box.lg-red { background: #991b1b; border: 1px solid #ef4444; }
-.legend-box.lg-orange { background: #c2410c; border: 1px solid #f97316; }
-.legend-box.lg-yellow { background: #a16207; border: 1px solid #eab308; }
+.legend-box.lg-red {
+  background: #991b1b;
+  border: 1.5px solid #ef4444;
+}
+.legend-box.lg-orange {
+  background: repeating-linear-gradient(
+    45deg,
+    #c2410c,
+    #c2410c 2px,
+    #fdba74 2px,
+    #fdba74 4px
+  );
+  border: 1.5px solid #f97316;
+}
+.legend-box.lg-yellow {
+  background: rgba(250, 204, 21, 0.25);
+  border: 1.5px dashed #eab308;
+}
 .legend-line {
   width: 14px;
   height: 2px;
@@ -2876,7 +2911,21 @@ body {
     line-height: 1.3;
   }
 
-  .spill-floating-info .spill-legend-bar {
+  .spill-floating-info .spill-disclaimer-note {
+  font-size: 0.58rem;
+  color: #fde68a;
+  line-height: 1.3;
+  margin-top: 2px;
+  padding-top: 3px;
+  border-top: 1px dashed rgba(251, 191, 36, 0.3);
+}
+
+.spill-disclaimer-note a {
+  color: #7dd3fc;
+  text-decoration: underline;
+}
+
+.spill-legend-bar {
     font-size: 0.6rem;
     padding: 3px 0 0 0;
     gap: 2px 7px;
