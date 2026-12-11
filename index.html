@@ -295,37 +295,37 @@
           </div>
         </div>
 
-        <!-- 5.5 海岸線阻截與岸際油污累計監測卡片 -->
+        <!-- 5.5 岸際擱淺機率與環境敏感度監測卡片 (ESI & Probability Map) -->
         <div class="spill-status-box coastal-impact-box" id="spill-coastal-box">
           <div class="current-box-header">
-            <span class="current-box-title">🏖️ 海岸線阻截與岸際油污累計監測</span>
-            <span class="coastal-contact-badge contact-safe" id="coastal-status-badge">🌊 外海漂移中</span>
+            <span class="current-box-title">🏖️ 岸際擱淺機率與環境敏感度 (ESI)</span>
+            <span class="coastal-contact-badge contact-safe" id="coastal-status-badge">🌊 低擱淺風險</span>
           </div>
           <div class="current-grid">
             <div class="current-stat-item">
-              <span class="c-stat-lbl">海岸線接觸阻截狀態</span>
-              <span class="c-stat-val text-cyan" id="coastal-contact-state">未接觸海岸 (陸域已隔離)</span>
+              <span class="c-stat-lbl">最高岸際擱淺機率</span>
+              <span class="c-stat-val text-cyan" id="coastal-contact-state">&lt; 5% (低風險)</span>
             </div>
             <div class="current-stat-item">
-              <span class="c-stat-lbl">累計岸際擱淺受污量</span>
-              <span class="c-stat-val text-red" id="coastal-accum-tons">0.0 噸 (0.0%)</span>
+              <span class="c-stat-lbl">預估擱淺區間 (P10-P90)</span>
+              <span class="c-stat-val text-red" id="coastal-accum-tons">0.0 ~ 0.0 噸</span>
             </div>
             <div class="current-stat-item">
               <span class="c-stat-lbl">海面漂浮殘存油量</span>
-              <span class="c-stat-val text-orange" id="coastal-sea-remaining">300.0 噸</span>
+              <span class="c-stat-val text-orange" id="coastal-sea-remaining">-- 噸</span>
             </div>
             <div class="current-stat-item">
-              <span class="c-stat-lbl">受污海岸線總長度</span>
+              <span class="c-stat-lbl">潛在威脅岸線 (≥10%)</span>
               <span class="c-stat-val text-warning" id="coastal-impact-length">0.0 公里</span>
             </div>
           </div>
           <div class="current-detail-row">
-            <span class="drift-lbl">受污沿岸行政區：</span>
-            <span class="drift-val text-cyan" id="coastal-impact-locations">油膜尚在距岸安全海域漂移</span>
+            <span class="drift-lbl">高敏感岸線威脅 (ESI)：</span>
+            <span class="drift-val text-cyan" id="coastal-impact-locations">油團尚處外海，暫無高敏感岸線威脅</span>
           </div>
           <div class="current-detail-row">
-            <span class="drift-lbl">岸際除污防救指引：</span>
-            <span class="drift-val" id="coastal-cleanup-action">密切監控海流漂移；擴散油膜嚴禁流上陸地，持續以海岸線為物理邊界進行阻截。</span>
+            <span class="drift-lbl">敏感岸線優先佈防指引：</span>
+            <span class="drift-val" id="coastal-cleanup-action">依擱淺機率圖與岸線環境敏感度 (ESI)，優先針對紅樹林、珊瑚礁、養殖區與漁港進行預警佈防。</span>
           </div>
         </div>
       </div>
@@ -345,12 +345,12 @@
         </div>
       </div>
 
-      <!-- 7. 圖例說明 (Legend) -->
+      <!-- 7. 圖例說明 (Legend: 機率分級與敏感岸線) -->
       <div class="spill-legend-bar">
-        <div class="legend-item"><span class="legend-box lg-red"></span>重度厚油塊</div>
-        <div class="legend-item"><span class="legend-box lg-orange"></span>中度乳化帶</div>
-        <div class="legend-item"><span class="legend-box lg-yellow"></span>輕度油光外圍</div>
-        <div class="legend-item"><span class="legend-line lg-shore"></span>岸際受污沉積段</div>
+        <div class="legend-item"><span class="legend-box lg-red"></span>高機率(&gt;70%)/重度</div>
+        <div class="legend-item"><span class="legend-box lg-orange"></span>中機率(35-70%)</div>
+        <div class="legend-item"><span class="legend-box lg-yellow"></span>低機率(10-35%)</div>
+        <div class="legend-item"><span class="legend-line lg-shore"></span>岸際擱淺機率段</div>
         <div class="legend-item"><span class="legend-line lg-vector"></span>預估擴散軸</div>
         <div class="legend-item"><span class="legend-arrow lg-cur">➤</span>海流流向</div>
       </div>

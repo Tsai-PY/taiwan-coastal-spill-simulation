@@ -85,6 +85,24 @@ class TaiwanTideApp {
     this.spillLayerGroup = null;
     this.particleCanvasRenderer = null;
 
+    // 臺灣沿岸環境敏感度資料庫 (NOAA ESI 分級：紅樹林、珊瑚礁、養殖區、漁港、保護區)
+    this.sensitiveCoastalZones = [
+      { name: "淡水河口紅樹林保留區", lat: 25.168, lng: 121.438, esi: "ESI-10", type: "紅樹林/保護區", icon: "🌿", retention: 0.90, county: "新北市" },
+      { name: "野柳・萬里藻礁珊瑚礁", lat: 25.210, lng: 121.690, esi: "ESI-9",  type: "珊瑚礁/保護區", icon: "🪸", retention: 0.83, county: "新北市" },
+      { name: "東北角鼻頭・龍洞珊瑚礁", lat: 25.125, lng: 121.922, esi: "ESI-9",  type: "珊瑚礁/保護區", icon: "🪸", retention: 0.84, county: "新北市" },
+      { name: "基隆八斗子・正濱漁港",   lat: 25.148, lng: 121.795, esi: "ESI-7",  type: "漁港/港灣",     icon: "⚓", retention: 0.72, county: "基隆市" },
+      { name: "桃園觀新藻礁保護區",     lat: 25.025, lng: 121.055, esi: "ESI-9",  type: "藻礁/保護區",   icon: "🪸", retention: 0.86, county: "桃園市" },
+      { name: "新竹香山濕地保護區",     lat: 24.775, lng: 120.910, esi: "ESI-10", type: "紅樹林/濕地",   icon: "🌿", retention: 0.88, county: "新竹市" },
+      { name: "高美濕地・梧棲漁港",     lat: 24.312, lng: 120.548, esi: "ESI-10", type: "濕地保護區/漁港", icon: "🌿", retention: 0.86, county: "臺中市" },
+      { name: "彰化芳苑蚵田養殖區",     lat: 23.928, lng: 120.312, esi: "ESI-8",  type: "沿海養殖區",    icon: "🦪", retention: 0.82, county: "彰化縣" },
+      { name: "台西・東石文蛤蚵田養殖區", lat: 23.560, lng: 120.140, esi: "ESI-8",  type: "沿海養殖區",    icon: "🦪", retention: 0.81, county: "雲林/嘉義" },
+      { name: "七股潟湖・黑面琵鷺保護區", lat: 23.095, lng: 120.065, esi: "ESI-10", type: "紅樹林/保護區", icon: "🌿", retention: 0.92, county: "臺南市" },
+      { name: "興達永安養殖區・前鎮漁港", lat: 22.845, lng: 120.195, esi: "ESI-8",  type: "養殖區/漁港",   icon: "⚓", retention: 0.78, county: "高雄市" },
+      { name: "墾丁・小琉球珊瑚礁國家公園", lat: 22.000, lng: 120.745, esi: "ESI-9", type: "珊瑚礁/國家公園", icon: "🪸", retention: 0.85, county: "屏東縣" },
+      { name: "蘇澳漁港・蘭陽溪口濕地", lat: 24.650, lng: 121.845, esi: "ESI-7",  type: "漁港/濕地",     icon: "⚓", retention: 0.75, county: "宜蘭縣" },
+      { name: "七星潭・東部定置漁場",   lat: 24.028, lng: 121.632, esi: "ESI-7",  type: "漁場/礫石岸",   icon: "⚓", retention: 0.68, county: "花蓮縣" }
+    ];
+
     this.init();
   }
 
@@ -1263,6 +1281,135 @@ class TaiwanTideApp {
   }
 
   /**
+   * 查詢指定岸線座標對應之環境敏感度等級 (ESI) 與擱淺滯留係數
+   */
+  getShorelineSensitivity(lat, lng, county) {
+    let nearest = null;
+    let bestNm = Infinity;
+    for (let i = 0; i < this.sensitiveCoastalZones.length; i++) {
+      const z = this.sensitiveCoastalZones[i];
+      const dNm = this.getHaversineDistanceNm(lat, lng, z.lat, z.lng);
+      if (dNm < bestNm) {
+        bestNm = dNm;
+        nearest = z;
+      }
+    }
+    if (nearest && bestNm <= 14.0) {
+      return {
+        esi: nearest.esi,
+        type: nearest.type,
+        icon: nearest.icon,
+        retention: nearest.retention,
+        zoneName: nearest.name
+      };
+    }
+    return {
+      esi: "ESI-5",
+      type: "砂礫岸/消波塊護岸",
+      icon: "🪨",
+      retention: 0.58,
+      zoneName: `${county || "沿海"}一般岸段`
+    };
+  }
+
+  /**
+   * 計算沿岸擱淺機率圖 (Coastal Beaching Probability Map) 與 P10-P90 受污區間
+   * 取代二元硬邊界與單一數值，結合粒子撞擊、擴散不確定度與岸線 ESI 滯留係數
+   */
+  evaluateCoastalProbabilityMap(centerLat, centerLng, sheenRadiusKm, lagResult, directSegments, volume, hours, weathering) {
+    const directHitCounts = new Map();
+    if (lagResult && lagResult.beachedParticles) {
+      lagResult.beachedParticles.forEach((p) => {
+        if (!p.segment) return;
+        const k = `${p.segment.p1[0].toFixed(4)},${p.segment.p1[1].toFixed(4)}`;
+        directHitCounts.set(k, (directHitCounts.get(k) || 0) + 1);
+      });
+    } else if (directSegments) {
+      directSegments.forEach((seg) => {
+        const k = `${seg.p1[0].toFixed(4)},${seg.p1[1].toFixed(4)}`;
+        directHitCounts.set(k, (directHitCounts.get(k) || 0) + 5);
+      });
+    }
+
+    // 氣象/海流預報不確定度隨時間增加 (σ_unc)
+    const sigmaKm = Math.max(4.5, sheenRadiusKm * 0.95 + 0.22 * hours);
+    const searchRadiusKm = Math.max(20.0, sigmaKm * 2.5);
+    const probSegments = [];
+    let maxProbPct = 0;
+    let totalThreatKm = 0;
+
+    if (this.coastSegments && this.coastSegments.length > 0) {
+      for (let i = 0; i < this.coastSegments.length; i++) {
+        const seg = this.coastSegments[i];
+        const midLat = (seg.p1[1] + seg.p2[1]) / 2;
+        const midLng = (seg.p1[0] + seg.p2[0]) / 2;
+        const distKm = this.getHaversineDistanceNm(centerLat, centerLng, midLat, midLng) * 1.852;
+        if (distKm > searchRadiusKm) continue;
+
+        const key = `${seg.p1[0].toFixed(4)},${seg.p1[1].toFixed(4)}`;
+        const hits = directHitCounts.get(key) || 0;
+        const esiInfo = this.getShorelineSensitivity(midLat, midLng, seg.county);
+
+        // 高斯空間機率 + 粒子直接擱淺權重 × 岸線 ESI 滯留係數
+        const proxProb = Math.exp(-(distKm * distKm) / (2 * sigmaKm * sigmaKm));
+        const directBoost = hits > 0 ? Math.min(0.65, 0.25 + hits * 0.04) : 0;
+        const rawProb = Math.min(0.98, (proxProb * 0.72 + directBoost) * (0.65 + 0.45 * esiInfo.retention));
+        const probPct = Math.round(rawProb * 100);
+
+        if (probPct >= 10) {
+          probSegments.push({
+            seg,
+            midLat,
+            midLng,
+            probPct,
+            esiInfo
+          });
+          if (probPct > maxProbPct) maxProbPct = probPct;
+          totalThreatKm += seg.lenKm;
+        }
+      }
+    }
+
+    // 評估 14 處臺灣高敏感岸線 (紅樹林、珊瑚礁、養殖區、漁港、保護區) 之個別擱淺機率
+    const threatenedZones = [];
+    this.sensitiveCoastalZones.forEach((z) => {
+      const distKm = this.getHaversineDistanceNm(centerLat, centerLng, z.lat, z.lng) * 1.852;
+      if (distKm <= searchRadiusKm * 1.15) {
+        const proxProb = Math.exp(-(distKm * distKm) / (2 * sigmaKm * sigmaKm));
+        const probPct = Math.min(96, Math.round(proxProb * (0.70 + 0.35 * z.retention) * 100));
+        if (probPct >= 12) {
+          threatenedZones.push({ ...z, probPct, distKm });
+          if (probPct > maxProbPct) maxProbPct = probPct;
+        }
+      }
+    });
+    threatenedZones.sort((a, b) => b.probPct - a.probPct);
+
+    // 計算預估擱淺量機率區間 (P10 ~ P90，取代單一確定數值)
+    const baseBeached = weathering ? weathering.beachedTons : 0;
+    let p10Tons = 0;
+    let p90Tons = 0;
+    if (baseBeached > 0.1) {
+      p10Tons = Math.max(0, baseBeached * 0.58);
+      p90Tons = Math.min(volume * 0.85, baseBeached * 1.48);
+    } else if (maxProbPct >= 15) {
+      // 尚未直接拍岸但具顯著擱淺機率時，提供潛在擱淺區間 (P10 ~ P90)
+      const potMass = (weathering ? weathering.seaRemainingTons : volume) * (maxProbPct / 100) * 0.35;
+      p10Tons = 0;
+      p90Tons = Math.min(volume * 0.75, potMass);
+    }
+
+    return {
+      probSegments,
+      threatenedZones,
+      maxProbPct,
+      totalThreatKm,
+      p10Tons,
+      p90Tons
+    };
+  }
+
+  /**
    * 完整油污風化物理模型 (Oil Weathering: 蒸發、乳化膨脹、溶解分散與生物降解)
    * 參考 NOAA ADIOS2 / Mackay 蒸發與乳化方程：
    * - 蒸發 (Evaporation)：柴油揮發最快 (72h 可損失 55~65%)；重質原油較慢 (~20~24%)
@@ -1508,15 +1655,27 @@ class TaiwanTideApp {
         const nextLat = p.lat + dyM / 111320;
         const nextLng = p.lng + dxM / (111320 * cosLat);
 
-        // 僅在臺灣陸地包圍盒內執行海岸線幾何阻截，維持極速運算
+        // 僅在臺灣陸地包圍盒內執行海岸線機率性擱淺檢驗 (依岸線 ESI 滯留係數判定擱淺或沿岸再漂移)
         if (nextLng >= 119.75 && nextLng <= 122.25 && nextLat >= 21.65 && nextLat <= 25.55) {
           const check = this.clampRayToCoast(p.lng, p.lat, nextLng, nextLat);
           if (check.hit) {
-            p.lat = check.lat;
-            p.lng = check.lng;
-            p.beached = true;
-            p.segment = check.segment;
-            continue;
+            const esi = this.getShorelineSensitivity(check.lat, check.lng, check.segment ? check.segment.county : "");
+            if (rng() < esi.retention) {
+              // 機率性擱淺附著於岸線 (紅樹林/珊瑚礁/養殖區滯留率高)
+              p.lat = check.lat;
+              p.lng = check.lng;
+              p.beached = true;
+              p.segment = check.segment;
+              continue;
+            } else {
+              // 反射型岩岸/消波塊：未完全擱淺，粒子回彈至海側繼續沿岸漂移
+              p.lat = check.lat;
+              p.lng = check.lng;
+              sumLat += p.lat;
+              sumLng += p.lng;
+              activeCnt++;
+              continue;
+            }
           }
         }
 
@@ -1917,31 +2076,59 @@ class TaiwanTideApp {
       heavyPoly.bindTooltip(`🔴 重度核心油膜區 (黑焦油厚塊，厚度 > 1.0mm)<br>核心面積：${heavyAreaKm2.toFixed(2)} km²`, { sticky: true });
     }
 
-    // Layer 3.5: 繪製受污岸際沉積線 (Impacted Shoreline Warning Polylines)
-    if (isBeached) {
-      touchedSegments.forEach((seg) => {
-        L.polyline([[seg.p1[1], seg.p1[0]], [seg.p2[1], seg.p2[0]]], {
-          color: "#ef4444",
-          weight: 6,
-          opacity: 0.95,
-          className: "beached-shore-line"
-        }).bindTooltip(`🏖️ 岸際油污沉積擱淺段 (${seg.county})<br>累計沉積油量：${beachedTons.toFixed(1)} 噸 (${beachedPct.toFixed(1)}%)<br>長度：${seg.lenKm.toFixed(1)} km<br>⚠️ 已被海岸線阻截，未滲入陸域`, { sticky: true })
-          .addTo(this.spillLayerGroup);
-      });
+    // 計算沿岸擱淺機率圖 (Probability Map) 與高敏感岸線 (ESI) 威脅評估
+    const coastalProb = this.evaluateCoastalProbabilityMap(
+      centerLat,
+      centerLng,
+      Math.max(2.0, sheenMinorKm * 1.4),
+      lagResult,
+      touchedSegments,
+      volume,
+      hours,
+      weathering
+    );
 
-      // 在受污岸際中心點標記「岸際油污累計沉積旗標」
-      if (touchedSegments.length > 0) {
-        const midSeg = touchedSegments[Math.floor(touchedSegments.length / 2)];
-        const midPt = [(midSeg.p1[1] + midSeg.p2[1]) / 2, (midSeg.p1[0] + midSeg.p2[0]) / 2];
-        const coastalBadgeIcon = L.divIcon({
-          className: "leaflet-div-icon",
-          html: `<div class="coastal-accumulation-badge">🏖️ 岸際油污沉積段 ｜ 累計: ${beachedTons.toFixed(1)} 噸 (${beachedPct.toFixed(1)}%) ｜ 受污岸線: ${beachedCoastlineKm.toFixed(1)} km</div>`,
-          iconSize: [0, 0],
-          iconAnchor: [0, 0]
-        });
-        L.marker(midPt, { icon: coastalBadgeIcon, zIndexOffset: 750 }).addTo(this.spillLayerGroup);
-      }
+    // Layer 3.5: 繪製沿岸擱淺機率圖 (分級色帶：紅≥70% / 橘35-69% / 黃10-34%) 與 ESI 敏感岸線標記
+    if (coastalProb.probSegments.length > 0) {
+      coastalProb.probSegments.forEach(({ seg, probPct, esiInfo }) => {
+        const lineColor = probPct >= 70 ? "#dc2626" : (probPct >= 35 ? "#f97316" : "#facc15");
+        const lineWeight = probPct >= 70 ? 6.5 : (probPct >= 35 ? 5.0 : 3.5);
+        const riskLabel = probPct >= 70 ? "高擱淺機率" : (probPct >= 35 ? "中擱淺機率" : "低度潛在機率");
+
+        L.polyline([[seg.p1[1], seg.p1[0]], [seg.p2[1], seg.p2[0]]], {
+          color: lineColor,
+          weight: lineWeight,
+          opacity: probPct >= 70 ? 0.95 : 0.82,
+          className: probPct >= 70 ? "beached-shore-line" : ""
+        }).bindTooltip(
+          `🏖️ 岸際擱淺機率圖 ｜ ${seg.county}<br>` +
+          `<strong>${esiInfo.icon} 岸線敏感度：${esiInfo.esi} (${esiInfo.type})</strong><br>` +
+          `擱淺機率：<strong>${probPct}% (${riskLabel})</strong><br>` +
+          `預估受污區間 (P10-P90)：${coastalProb.p10Tons.toFixed(1)} ~ ${coastalProb.p90Tons.toFixed(1)} 噸`,
+          { sticky: true }
+        ).addTo(this.spillLayerGroup);
+      });
     }
+
+    // 標註受威脅之高敏感生態區位 (紅樹林、珊瑚礁、養殖區、漁港、保護區)
+    coastalProb.threatenedZones.slice(0, 4).forEach((z) => {
+      const cls = z.probPct >= 70 ? "esi-high" : (z.probPct >= 35 ? "esi-med" : "");
+      const zoneIcon = L.divIcon({
+        className: "leaflet-div-icon",
+        html: `<div class="esi-zone-badge ${cls}">${z.icon} ${z.name} (${z.esi}) ｜ 擱淺機率 ${z.probPct}%</div>`,
+        iconSize: [0, 0],
+        iconAnchor: [0, 0]
+      });
+      L.marker([z.lat, z.lng], { icon: zoneIcon, zIndexOffset: 760 })
+        .bindTooltip(
+          `<strong>${z.icon} ${z.name}</strong><br>` +
+          `環境敏感度：${z.esi} ${z.type}<br>` +
+          `預估油污擱淺機率：<strong>${z.probPct}%</strong> (滯留係數 ${Math.round(z.retention * 100)}%)<br>` +
+          `距離油團中心：${z.distKm.toFixed(1)} km`,
+          { sticky: true }
+        )
+        .addTo(this.spillLayerGroup);
+    });
 
     // Layer 4: 預估擴散軌跡軸 (拉格式繪製真實潮汐+風+科氏力彎曲質心軌跡；菲式繪製直線軸)
     const trajectoryPts = (isLagrangian && lagResult) ? lagResult.trajectory : [this.spillSim.origin, [centerLat, centerLng]];
@@ -2113,7 +2300,7 @@ class TaiwanTideApp {
       if (wVolEl) wVolEl.textContent = `${weathering.emulsionVolM3.toFixed(0)} m³`;
     }
 
-    // 岸際阻截與油污累計監測 DOM 更新
+    // 岸際擱淺機率與環境敏感度 (ESI) DOM 更新 (以機率區間取代單一確定數值)
     const coastalBox = document.getElementById("spill-coastal-box");
     const coastalStatusBadge = document.getElementById("coastal-status-badge");
     const coastalStateEl = document.getElementById("coastal-contact-state");
@@ -2126,37 +2313,64 @@ class TaiwanTideApp {
       ? `${seaRemainingTons.toFixed(1)} 噸 (${weathering.seaRemainingPct.toFixed(1)}%)`
       : `${seaRemainingTons.toFixed(1)} 噸`;
 
-    if (isBeached) {
-      if (coastalBox) coastalBox.classList.add("beached-active");
+    const maxP = coastalProb.maxProbPct;
+    const hasCoastalRisk = maxP >= 10 || isBeached;
+
+    if (coastalSeaEl) coastalSeaEl.textContent = seaRemainLabel;
+    if (coastalAccumEl) {
+      coastalAccumEl.textContent = `${coastalProb.p10Tons.toFixed(1)} ~ ${coastalProb.p90Tons.toFixed(1)} 噸`;
+    }
+    if (coastalLenEl) {
+      coastalLenEl.textContent = `${coastalProb.totalThreatKm.toFixed(1)} 公里`;
+    }
+
+    if (hasCoastalRisk) {
+      const isHighRisk = maxP >= 70;
+      const isMedRisk = maxP >= 35 && maxP < 70;
+      if (coastalBox) coastalBox.classList.toggle("beached-active", isHighRisk);
       if (coastalStatusBadge) {
-        coastalStatusBadge.className = "coastal-contact-badge contact-danger";
-        coastalStatusBadge.textContent = "🚨 已拍岸！油污沉積中";
+        coastalStatusBadge.className = isHighRisk
+          ? "coastal-contact-badge contact-danger"
+          : "coastal-contact-badge contact-safe";
+        coastalStatusBadge.textContent = isHighRisk
+          ? `🚨 高擱淺機率 (${maxP}%)`
+          : (isMedRisk ? `⚠️ 中度擱淺風險 (${maxP}%)` : `🟡 潛在擱淺預警 (${maxP}%)`);
       }
       if (coastalStateEl) {
-        coastalStateEl.innerHTML = `<span class="text-red">🚨 已觸岸阻截 (全面防止滲入陸域)</span>`;
+        const cls = isHighRisk ? "text-red" : (isMedRisk ? "text-orange" : "text-warning");
+        coastalStateEl.innerHTML = `<span class="${cls}">${maxP}% (${isHighRisk ? "高風險" : (isMedRisk ? "中風險" : "低中風險")})</span>`;
       }
-      if (coastalAccumEl) coastalAccumEl.textContent = `${beachedTons.toFixed(1)} 噸 (${beachedPct.toFixed(1)}%)`;
-      if (coastalSeaEl) coastalSeaEl.textContent = seaRemainLabel;
-      if (coastalLenEl) coastalLenEl.textContent = `${beachedCoastlineKm.toFixed(1)} 公里`;
-      if (coastalLocEl) coastalLocEl.textContent = `${touchedCountyNames.join("、")} 沿岸潮間帶與消波塊岸際`;
+      if (coastalLocEl) {
+        if (coastalProb.threatenedZones.length > 0) {
+          coastalLocEl.textContent = coastalProb.threatenedZones
+            .slice(0, 3)
+            .map((z) => `${z.icon}${z.name}(${z.esi}, ${z.probPct}%)`)
+            .join("、");
+        } else {
+          const counties = Array.from(new Set(coastalProb.probSegments.map((s) => s.seg.county).filter(Boolean)));
+          coastalLocEl.textContent = `${counties.slice(0, 3).join("、") || nearestPort.county} 沿岸 (ESI-5 砂礫岸/護岸)`;
+        }
+      }
       if (coastalActionEl) {
-        coastalActionEl.textContent = "啟動第三階段岸際防污！沿高潮線佈設陸上吸油索，調派高壓熱水洗石車與重型真空抽吸車抽除潮間帶油泥，嚴禁油水流向陸域，禁止於近岸使用化學分散劑。";
+        const topZone = coastalProb.threatenedZones[0];
+        if (topZone) {
+          coastalActionEl.textContent = `優先保護 ${topZone.icon}${topZone.name} (${topZone.esi} ${topZone.type}，擱淺機率 ${topZone.probPct}%)！請於迎流側預置雙層防污攔油索與吸油棉索，禁止於珊瑚礁／紅樹林／養殖區使用化學分散劑。`;
+        } else {
+          coastalActionEl.textContent = "依岸際擱淺機率圖提前佈防高風險岸段，預置陸上吸油索與真空抽吸機具，並監控再漂浮油團動態。";
+        }
       }
     } else {
       if (coastalBox) coastalBox.classList.remove("beached-active");
       if (coastalStatusBadge) {
         coastalStatusBadge.className = "coastal-contact-badge contact-safe";
-        coastalStatusBadge.textContent = "🌊 外海漂移中";
+        coastalStatusBadge.textContent = "🌊 低擱淺風險 (<10%)";
       }
       if (coastalStateEl) {
-        coastalStateEl.innerHTML = `<span class="text-cyan">未接觸海岸 (陸域已隔離安全)</span>`;
+        coastalStateEl.innerHTML = `<span class="text-cyan">&lt; 10% (低風險)</span>`;
       }
-      if (coastalAccumEl) coastalAccumEl.textContent = "0.0 噸 (0.0%)";
-      if (coastalSeaEl) coastalSeaEl.textContent = seaRemainLabel;
-      if (coastalLenEl) coastalLenEl.textContent = "0.0 公里";
-      if (coastalLocEl) coastalLocEl.textContent = "油膜尚在距岸安全海域漂移";
+      if (coastalLocEl) coastalLocEl.textContent = "油團尚處外海，暫無高敏感岸線威脅";
       if (coastalActionEl) {
-        coastalActionEl.textContent = "持續監控海流與潮流推移；於迎流向之商港口門與沿岸敏感水域預先佈設防污攔油索。";
+        coastalActionEl.textContent = "持續監控海流、風場與擱淺機率圖演變；於迎流向之紅樹林、珊瑚礁、養殖區及漁港口門維持預警戒備。";
       }
     }
 

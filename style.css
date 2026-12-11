@@ -2196,6 +2196,37 @@ body {
   border-radius: var(--radius-full);
 }
 
+/* 敏感岸線 ESI 機率標籤 (地圖標記) */
+.esi-zone-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 6px;
+  background: rgba(15, 23, 42, 0.9);
+  border: 1px solid #fbbf24;
+  border-radius: 10px;
+  color: #fef3c7;
+  font-size: 0.62rem;
+  font-weight: 700;
+  white-space: nowrap;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.6);
+  transform: translate(-50%, -120%);
+  pointer-events: auto;
+}
+
+.esi-zone-badge.esi-high {
+  border-color: #ef4444;
+  background: rgba(127, 29, 29, 0.92);
+  color: #fee2e2;
+  box-shadow: 0 0 12px rgba(239, 68, 68, 0.55);
+}
+
+.esi-zone-badge.esi-med {
+  border-color: #f97316;
+  background: rgba(124, 45, 18, 0.9);
+  color: #ffedd5;
+}
+
 /* 岸際油污阻截與累計監測專用卡片 */
 .coastal-impact-box {
   background: rgba(15, 23, 42, 0.75);
