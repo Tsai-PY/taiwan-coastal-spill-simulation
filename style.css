@@ -1841,9 +1841,30 @@ body {
   color: #fbbf24 !important;
 }
 
+/* 右下角獨立浮動面板：海保署應變指引與圖例說明 */
+.spill-floating-info {
+  position: absolute;
+  bottom: 26px;
+  right: 16px;
+  width: 320px;
+  max-width: calc(100vw - 320px);
+  background: rgba(11, 19, 38, 0.93);
+  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur);
+  border: 1px solid rgba(239, 68, 68, 0.4);
+  border-radius: var(--radius-md);
+  box-shadow: 0 10px 32px rgba(0, 0, 0, 0.65), 0 0 20px rgba(239, 68, 68, 0.16);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  z-index: 1004;
+  color: var(--text-primary);
+}
+
 .spill-advisory-box {
   padding: 8px 10px;
-  background: rgba(239, 68, 68, 0.07);
+  background: rgba(239, 68, 68, 0.08);
   border-left: 3px solid #ef4444;
   border-radius: var(--radius-sm);
   display: flex;
@@ -1852,15 +1873,15 @@ body {
 }
 
 .spill-advisory-title {
-  font-size: 0.74rem;
+  font-size: 0.78rem;
   font-weight: 700;
   color: #fca5a5;
 }
 
 .spill-advisory-text {
-  font-size: 0.7rem;
+  font-size: 0.74rem;
   color: #e2e8f0;
-  line-height: 1.4;
+  line-height: 1.45;
 }
 
 .spill-legend-bar {
@@ -1868,12 +1889,13 @@ body {
   align-items: center;
   justify-content: flex-start;
   flex-wrap: wrap;
-  gap: 6px 8px;
-  padding: 6px 8px;
-  background: rgba(15, 23, 42, 0.6);
+  gap: 6px 10px;
+  padding: 7px 9px;
+  background: rgba(15, 23, 42, 0.68);
+  border: 1px solid rgba(255, 255, 255, 0.07);
   border-radius: var(--radius-sm);
-  font-size: 0.62rem;
-  color: #94a3b8;
+  font-size: 0.68rem;
+  color: #cbd5e1;
 }
 
 .legend-item {
@@ -2145,6 +2167,10 @@ body {
   .spill-panel {
     width: 260px;
   }
+  .spill-floating-info {
+    width: 280px;
+    max-width: calc(100vw - 296px);
+  }
 }
 
 @media (max-width: 768px) {
@@ -2391,6 +2417,34 @@ body {
   }
   .metric-val {
     font-size: 0.85rem !important;
+  }
+
+  /* 右下角獨立應變指引與圖例面板：手機版自動停駐於底端抽屜上方 */
+  .spill-floating-info {
+    position: fixed;
+    bottom: calc(64px + env(safe-area-inset-bottom, 0px));
+    right: 10px;
+    left: 10px;
+    width: auto;
+    max-width: none;
+    padding: 8px 10px;
+    gap: 6px;
+    z-index: 1004;
+  }
+
+  .spill-floating-info .spill-advisory-title {
+    font-size: 0.72rem;
+  }
+
+  .spill-floating-info .spill-advisory-text {
+    font-size: 0.68rem;
+    line-height: 1.35;
+  }
+
+  .spill-floating-info .spill-legend-bar {
+    font-size: 0.64rem;
+    padding: 5px 8px;
+    gap: 4px 8px;
   }
 
   /* 右下角 Leaflet 縮放按鈕上移，避免被底端抽屜遮擋 */

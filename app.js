@@ -115,8 +115,8 @@ class TaiwanTideApp {
       zoomControl: false
     });
 
-    // 縮放控制項置於右下角
-    L.control.zoom({ position: "bottomright" }).addTo(this.map);
+    // 縮放控制項置於右上角，避免與右下角獨立應變指引及圖例面板重疊
+    L.control.zoom({ position: "topright" }).addTo(this.map);
 
     // 1. 臺灣通用電子地圖 (內政部國土測繪中心 NLSC) - 臺灣官方高精度全彩地圖，穩定迅速、無任何浮水印、免 API Key
     const nlscEmapLayer = L.tileLayer("https://wmts.nlsc.gov.tw/wmts/EMAP/default/GoogleMapsCompatible/{z}/{y}/{x}", {
@@ -185,7 +185,7 @@ class TaiwanTideApp {
       overlays["臺灣向量圖框 (邊界與離島)"] = this.taiwanVectorLayer;
     }
 
-    L.control.layers(this.baseLayers, overlays, { position: "bottomright" }).addTo(this.map);
+    L.control.layers(this.baseLayers, overlays, { position: "topright" }).addTo(this.map);
 
     // 船難原油外洩污染擴散專用向量圖層群組
     this.spillLayerGroup = L.layerGroup().addTo(this.map);
@@ -490,10 +490,14 @@ class TaiwanTideApp {
     this.spillSim.isDroppingPin = true;
 
     const panel = document.getElementById("spill-panel");
+    const floatingInfo = document.getElementById("spill-floating-info");
     const toggleBtn = document.getElementById("btn-spill-toggle");
 
     if (panel) {
       panel.style.display = "flex";
+    }
+    if (floatingInfo) {
+      floatingInfo.style.display = "flex";
     }
     if (toggleBtn) {
       toggleBtn.classList.add("active");
@@ -568,6 +572,7 @@ class TaiwanTideApp {
 
   toggleSpillPanel(forceState) {
     const panel = document.getElementById("spill-panel");
+    const floatingInfo = document.getElementById("spill-floating-info");
     const toggleBtn = document.getElementById("btn-spill-toggle");
     if (!panel || !toggleBtn) return;
 
@@ -576,6 +581,7 @@ class TaiwanTideApp {
 
     if (this.spillSim.isOpen) {
       panel.style.display = "flex";
+      if (floatingInfo) floatingInfo.style.display = "flex";
       toggleBtn.classList.add("active");
 
       // 常駐啟用海面點選沉船模式
@@ -593,6 +599,7 @@ class TaiwanTideApp {
       this.map.flyTo(this.spillSim.origin, 9.5, { duration: 1.0 });
     } else {
       panel.style.display = "none";
+      if (floatingInfo) floatingInfo.style.display = "none";
       toggleBtn.classList.remove("active");
       this.stopSpillPlay();
       this.clearSpillGraphics();
