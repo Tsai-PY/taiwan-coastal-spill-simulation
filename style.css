@@ -1589,39 +1589,68 @@ body {
 
 .spill-timeline-header {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 6px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
 }
 
 .spill-timeline-actions {
-  display: flex;
-  gap: 4px;
+  display: grid;
+  grid-template-columns: 1.25fr 1fr;
+  gap: 8px;
+  width: 100%;
 }
 
 .spill-action-btn {
-  padding: 3px 7px;
+  padding: 7px 12px;
+  min-height: 36px;
   border-radius: var(--radius-sm);
   background: rgba(30, 41, 59, 0.8);
   border: 1px solid rgba(255, 255, 255, 0.15);
   color: #e2e8f0;
-  font-size: 0.68rem;
-  font-weight: 600;
+  font-size: 0.84rem;
+  font-weight: 700;
   cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
   transition: all var(--transition-fast);
 }
 
-.spill-action-btn:hover {
-  background: rgba(56, 189, 248, 0.25);
-  border-color: #38bdf8;
-  color: #fff;
+.spill-action-btn#btn-spill-play {
+  background: #f9a8d4;
+  border-color: #f472b6;
+  color: #831843;
+  box-shadow: 0 2px 8px rgba(244, 114, 182, 0.35);
+}
+
+.spill-action-btn#btn-spill-play:hover {
+  background: #f472b6;
+  border-color: #ec4899;
+  color: #ffffff;
+  box-shadow: 0 0 12px rgba(244, 114, 182, 0.6);
 }
 
 .spill-action-btn#btn-spill-play.playing {
-  background: rgba(239, 68, 68, 0.35);
-  border-color: #ef4444;
-  color: #fca5a5;
+  background: #ec4899;
+  border-color: #fbcfe8;
+  color: #ffffff;
+  box-shadow: 0 0 14px rgba(236, 72, 153, 0.65);
+}
+
+.spill-action-btn#btn-spill-reset {
+  background: #fef08a;
+  border-color: #facc15;
+  color: #713f12;
+  box-shadow: 0 2px 8px rgba(250, 204, 21, 0.3);
+}
+
+.spill-action-btn#btn-spill-reset:hover {
+  background: #fde047;
+  border-color: #eab308;
+  color: #422006;
+  box-shadow: 0 0 12px rgba(250, 204, 21, 0.55);
 }
 
 .spill-slider-wrap {
