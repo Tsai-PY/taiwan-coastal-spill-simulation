@@ -3,7 +3,7 @@
 > 🌐 **官方正式上線網址（即開即用）**：[https://tsai-py.github.io/taiwan-coastal-spill-simulation/](https://tsai-py.github.io/taiwan-coastal-spill-simulation/)  
 > 💻 **Windows 單機免安裝獨立版 (.exe)**：[點此前往 GitHub Releases 下載最新版](https://github.com/Tsai-PY/taiwan-coastal-spill-simulation/releases/tag/v1.0.0)
 
-專為臺灣沿海海域船難應變量身打造之高精度海流現況擴散推演與即時潮位監測系統。
+專為臺灣沿海海域船難應變演練量身打造之**物理擴散模擬推演系統**（離線天文調和分析與氣候態基線推估，非官方即時監測預警系統）。
 
 ---
 
@@ -25,7 +25,7 @@
 
 ### 2. 港旁簡潔標示五大商港地名 (Port Name Labels)
 * 地圖商港錨點旁僅精準呈現俐落清爽之商港地名標籤（「**台北港**」、「**基隆港**」、「**台中港**」、「**高雄港**」、「**花蓮港**」），消除繁雜數值，還給海域清爽開闊的視覺空間。
-* 點選任意商港標記，即可在右側展開之水文分析抽屜中完整檢視即時潮位數值、24H 天文潮位曲線與進出港水深餘裕評估。
+* 點選任意商港標記，即可檢視該商港依天文調和分析之示意潮位曲線與進出港水深參考資訊。
 
 ---
 

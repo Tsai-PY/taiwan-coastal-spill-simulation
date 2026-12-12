@@ -64,7 +64,10 @@ class TaiwanTideApp {
     this.searchQuery = "";
     this.now = new Date();
 
-    // 船難原油外洩污染擴散模擬狀態 (左側欄位優先啟動，僅保留地圖點選沉船)
+    // 依臺灣季節季風氣候態自動決定預設風場 (避免 12 月冬季或 7 月夏季與氣候態矛盾)
+    const seasonalWind = this.getSeasonalWindPreset(this.now);
+
+    // 船難油料外洩污染擴散模擬狀態 (左側欄位優先啟動，僅保留地圖點選沉船)
     this.spillSim = {
       isOpen: true,
       isMinimized: false,
@@ -72,23 +75,25 @@ class TaiwanTideApp {
       shipName: "近海事故遇險船舶",
       cargoDesc: "假設此海域發生船難進水沉沒，油料破裂外洩",
       preset: "custom",
-      model: "lagrangian", // 預設拉格朗日粒子追蹤 ("lagrangian" | "fay")
-      oilType: "heavy_crude", // 油種 ("heavy_crude" | "diesel")
-      windSpeed: 8,        // 10m 海面風速 (m/s)
-      windDir: 210,        // 風吹向方位角 (°, 210°=東北季風往西南吹)
-      volume: 300, // 預設 300 公噸
-      hours: 6, // 經過 6 小時
+      model: "lagrangian",      // 預設拉格朗日粒子追蹤 ("lagrangian" | "fay")
+      oilType: "hfo",           // 油種 ("hfo" | "crude" | "diesel")
+      windSpeed: seasonalWind.speed,
+      windDir: seasonalWind.dir,
+      windSeasonLabel: seasonalWind.label,
+      releaseDepthM: 30,        // 沉船水下油艙釋放深度 (m)
+      volume: 300,              // 預設 300 公噸
+      hours: 6,                 // 經過 6 小時
       isPlaying: false,
       playTimer: null,
-      isDroppingPin: true // 預設常駐啟用「地圖點選沉船」模式
+      isDroppingPin: true       // 預設常駐啟用「地圖點選沉船」模式
     };
     this.spillLayerGroup = null;
     this.particleCanvasRenderer = null;
 
-    // 海流與潮汐資料來源、更新時間戳記與連線狀態 (不靜默沿用過期值)
+    // 海流與潮汐資料來源與靜態基線版本 (誠實標示為靜態氣候態與天文調和分析，絕不以頁面開啟時間冒充即時觀測)
     this.currentDataMeta = {
-      source: "CWA 潮汐調和常數 + CMEMS/HYCOM 區域餘流基線",
-      updatedAt: new Date(),
+      source: "J2000 天文潮汐調和分析 (M2/K1) + 臺灣海域氣候態餘流基線",
+      baselineVersion: "2026-09-26 (靜態基線)",
       isLiveApi: false
     };
 
@@ -486,24 +491,28 @@ class TaiwanTideApp {
       });
     });
 
-    // 拉格式風場參數輸入 (風速 / 風吹向)
+    // 拉格式風場與釋放水深參數輸入
     const windSpeedInput = document.getElementById("input-wind-speed");
     const windDirInput = document.getElementById("input-wind-dir");
-    const syncWind = () => {
-      const ws = parseFloat(windSpeedInput ? windSpeedInput.value : 8);
-      const wd = parseFloat(windDirInput ? windDirInput.value : 210);
-      this.spillSim.windSpeed = isNaN(ws) ? 8 : Math.max(0, Math.min(35, ws));
-      this.spillSim.windDir = isNaN(wd) ? 210 : ((wd % 360) + 360) % 360;
+    const releaseDepthInput = document.getElementById("input-release-depth");
+    if (windSpeedInput) windSpeedInput.value = this.spillSim.windSpeed;
+    if (windDirInput) windDirInput.value = this.spillSim.windDir;
+    if (releaseDepthInput) releaseDepthInput.value = this.spillSim.releaseDepthM;
+
+    const syncEnvParams = () => {
+      const ws = parseFloat(windSpeedInput ? windSpeedInput.value : this.spillSim.windSpeed);
+      const wd = parseFloat(windDirInput ? windDirInput.value : this.spillSim.windDir);
+      const rd = parseFloat(releaseDepthInput ? releaseDepthInput.value : this.spillSim.releaseDepthM);
+      this.spillSim.windSpeed = isNaN(ws) ? 9 : Math.max(0, Math.min(35, ws));
+      this.spillSim.windDir = isNaN(wd) ? 215 : ((wd % 360) + 360) % 360;
+      this.spillSim.releaseDepthM = isNaN(rd) ? 30 : Math.max(0, Math.min(200, rd));
       this.updateSpillSimulation();
     };
-    if (windSpeedInput) {
-      windSpeedInput.addEventListener("change", syncWind);
-      windSpeedInput.addEventListener("input", syncWind);
-    }
-    if (windDirInput) {
-      windDirInput.addEventListener("change", syncWind);
-      windDirInput.addEventListener("input", syncWind);
-    }
+    [windSpeedInput, windDirInput, releaseDepthInput].forEach((el) => {
+      if (!el) return;
+      el.addEventListener("change", syncEnvParams);
+      el.addEventListener("input", syncEnvParams);
+    });
 
     // 原油外洩規模按鈕
     document.querySelectorAll(".spill-vol-btn").forEach((btn) => {
@@ -1172,16 +1181,73 @@ class TaiwanTideApp {
   }
 
   /**
-   * 依事故座標與實時潮汐推算當前海域海流現況 (流向、流速、水文系統、機制)
+   * 依月份回傳臺灣海域季風氣候態預設風場 (10~3月東北季風、5~9月西南季風、4月過渡期)
    */
-  calculateSeaCurrent(originLat, originLng, isRising, nearestPort) {
-    let currentSystem = "臺灣沿岸潮流系統";
-    let driftAngle = 35; // 方位角 0-360
-    let driftSpeed = 1.4; // 節
-    let compassText = "北北東 (NNE)";
-    let dispersionHeading = "朝東北海域蔓延";
-    let driftMechanism = "";
+  getSeasonalWindPreset(dateObj) {
+    const m = (dateObj || new Date()).getMonth() + 1;
+    if (m >= 10 || m <= 3) {
+      return { speed: 9, dir: 215, label: `${m}月冬季東北季風氣候態` };
+    }
+    if (m >= 5 && m <= 9) {
+      return { speed: 6, dir: 35, label: `${m}月夏季西南季風氣候態` };
+    }
+    return { speed: 5, dir: 180, label: `${m}月春季季風轉換氣候態` };
+  }
 
+  /**
+   * 依 J2000.0 天文曆元計算真實天文潮汐分潮相位 (M2 每日自動延後約 50.47 分鐘，不依賴靜態 HH:MM 表)
+   */
+  computeAstronomicalTidePhase(dateObj, regionId) {
+    const j2000Ms = Date.UTC(2000, 0, 1, 12, 0, 0);
+    const hoursSinceJ2000 = ((dateObj || new Date()).getTime() - j2000Ms) / 3600000.0;
+
+    // 區域分潮遲角 (Greenwich epoch lag, deg)：依臺灣周邊海區潮波傳播特徵設定
+    const epochLag = {
+      hualien:   { gM2: 195, gK1: 210 },
+      keelung:   { gM2: 265, gK1: 235 },
+      taipei:    { gM2: 310, gK1: 255 },
+      taichung:  { gM2: 335, gK1: 270 },
+      kaohsiung: { gM2: 225, gK1: 245 }
+    };
+    const lag = epochLag[regionId] || { gM2: 300, gK1: 250 };
+
+    const omegaM2DegHr = 28.9841042; // 360 / 12.4206012 hr
+    const omegaK1DegHr = 15.0410686; // 360 / 23.9344696 hr
+
+    const phaseM2Rad = (((omegaM2DegHr * hoursSinceJ2000 - lag.gM2) % 360 + 360) % 360) * (Math.PI / 180);
+    const phaseK1Rad = (((omegaK1DegHr * hoursSinceJ2000 - lag.gK1) % 360 + 360) % 360) * (Math.PI / 180);
+
+    return { phaseM2Rad, phaseK1Rad, hoursSinceJ2000 };
+  }
+
+  /**
+   * 計算經緯度多邊形真實幾何面積 (km²，採球面局域投影鞋帶公式)
+   */
+  computePolygonAreaKm2(latLngPts) {
+    if (!latLngPts || latLngPts.length < 3) return 0;
+    let avgLat = 0;
+    for (let i = 0; i < latLngPts.length; i++) avgLat += latLngPts[i][0];
+    avgLat /= latLngPts.length;
+    const kmPerLat = 111.32;
+    const kmPerLng = 111.32 * Math.cos((avgLat * Math.PI) / 180);
+
+    let area2 = 0;
+    const n = latLngPts.length;
+    for (let i = 0; i < n; i++) {
+      const j = (i + 1) % n;
+      const xi = latLngPts[i][1] * kmPerLng;
+      const yi = latLngPts[i][0] * kmPerLat;
+      const xj = latLngPts[j][1] * kmPerLng;
+      const yj = latLngPts[j][0] * kmPerLat;
+      area2 += xi * yj - xj * yi;
+    }
+    return Math.abs(area2) * 0.5;
+  }
+
+  /**
+   * 依事故座標與 J2000 天文調和分析推估區域海流與潮汐分量 (氣候態基線＋M2/K1天文分潮，非即時浮標實測)
+   */
+  calculateSeaCurrent(originLat, originLng, nearestPort) {
     const formatBearing = (deg) => {
       const d = (deg % 360 + 360) % 360;
       if (d >= 337.5 || d < 22.5) return "正北 (N)";
@@ -1194,125 +1260,51 @@ class TaiwanTideApp {
       return "西北 (NW)";
     };
 
-    if (nearestPort.id === "hualien" || (originLng > 121.5 && originLat < 24.8)) {
-      currentSystem = "太平洋黑潮主流系統 (Kuroshio)";
-      driftAngle = isRising ? 20 : 16;
-      driftSpeed = isRising ? 2.3 : 1.8;
-      compassText = formatBearing(driftAngle);
-      dispersionHeading = "朝北北東太平洋外洋強勁擴散";
-      driftMechanism = `黑潮常年強勁北向深海流 (~${isRising ? "2.3" : "1.8"} 節) ｜ ${isRising ? "氣象署即時漲潮加速推進" : "退潮期微幅減速但穩定北漂"}`;
-    } else if (nearestPort.id === "taipei") {
-      currentSystem = "臺灣海峽北部沿岸潮海流";
-      if (isRising) {
-        driftAngle = 35;
-        driftSpeed = 1.5;
-        compassText = formatBearing(driftAngle);
-        dispersionHeading = "朝北北東淡水河口/富貴角外海延伸";
-        driftMechanism = "氣象署推算實時漲潮中 ｜ 外海潮流湧入海峽北口，向北北東漂移 (~1.5 節)";
-      } else {
-        driftAngle = 215;
-        driftSpeed = 1.3;
-        compassText = formatBearing(driftAngle);
-        dispersionHeading = "沿臺灣海峽向西南西桃園沿岸漂移";
-        driftMechanism = "氣象署推算實時退潮中 ｜ 落潮流沿西北海峽向西南西漂移 (~1.3 節)";
-      }
-    } else if (nearestPort.id === "keelung") {
-      currentSystem = "東北角陸棚潮流與黑潮支流交匯區";
-      if (isRising) {
-        driftAngle = 65;
-        driftSpeed = 1.3;
-        compassText = formatBearing(driftAngle);
-        dispersionHeading = "朝東東北往太平洋開闊海面擴散";
-        driftMechanism = "氣象署推算實時漲潮中 ｜ 東北向潮流導向外海 (~1.3 節)";
-      } else {
-        driftAngle = 240;
-        driftSpeed = 1.0;
-        compassText = formatBearing(driftAngle);
-        dispersionHeading = "朝西南西逼近金山萬里/野柳沿岸";
-        driftMechanism = "氣象署推算實時退潮中 ｜ 沿岸潮水迴旋向西南西逼近岸際 (~1.0 節)";
-      }
-    } else if (nearestPort.id === "taichung") {
-      currentSystem = "臺灣海峽中段天文潮急流區";
-      if (isRising) {
-        driftAngle = 30;
-        driftSpeed = 2.2;
-        compassText = formatBearing(driftAngle);
-        dispersionHeading = "沿海峽中段向北北東苗栗外海急流擴散";
-        driftMechanism = "強烈漲潮流湧升 ｜ 臺灣海峽狹管急流向北北東暴衝 (~2.2 節)";
-      } else {
-        driftAngle = 210;
-        driftSpeed = 1.9;
-        compassText = formatBearing(driftAngle);
-        dispersionHeading = "沿海峽中段向南南西彰化外海急流漂移";
-        driftMechanism = "強烈退潮流排洩 ｜ 臺灣海峽落潮流向南南西急流漂移 (~1.9 節)";
-      }
-    } else if (nearestPort.id === "kaohsiung") {
-      currentSystem = "臺灣西南海域黑潮支流與沿岸流";
-      if (isRising) {
-        driftAngle = 320;
-        driftSpeed = 1.2;
-        compassText = formatBearing(driftAngle);
-        dispersionHeading = "朝西北沿岸往興達港/安平海域延伸";
-        driftMechanism = "氣象署推算實時漲潮中 ｜ 西南海流順岸往西北推展 (~1.2 節)";
-      } else {
-        driftAngle = 140;
-        driftSpeed = 1.0;
-        compassText = formatBearing(driftAngle);
-        dispersionHeading = "朝東南外海往小琉球海域漂移";
-        driftMechanism = "氣象署推算實時退潮中 ｜ 潮水往東南開闊海面流動 (~1.0 節)";
-      }
-    } else {
-      driftAngle = isRising ? 35 : 215;
-      driftSpeed = 1.2;
-      compassText = formatBearing(driftAngle);
-      dispersionHeading = isRising ? "朝東北沿海漂移" : "朝西南沿海漂移";
-      driftMechanism = isRising ? "實時漲潮流推展" : "實時退潮流退移";
-    }
+    const regionId = (originLng > 121.5 && originLat < 24.8) ? "hualien" : nearestPort.id;
+    const astro = this.computeAstronomicalTidePhase(this.now, regionId);
 
-    // 區域潮汐調和分量參數 (M2 半日潮 12.42h + K1 全日潮 23.93h + 背景餘流)
-    let residualKt = Number((driftSpeed * 0.35).toFixed(2));
-    let m2AmpKt = Number((driftSpeed * 0.50).toFixed(2));
-    let k1AmpKt = Number((driftSpeed * 0.22).toFixed(2));
-    if (nearestPort.id === "hualien" || (originLng > 121.5 && originLat < 24.8)) {
-      // 東部外海黑潮主流：強勁穩定餘流、潮汐分量相對較小
-      residualKt = Number((driftSpeed * 0.78).toFixed(2));
-      m2AmpKt = Number((driftSpeed * 0.18).toFixed(2));
-      k1AmpKt = Number((driftSpeed * 0.10).toFixed(2));
-    } else if (nearestPort.id === "taipei" || nearestPort.id === "keelung") {
-      // 北部沿岸與海峽北口：受 M2 與 K1 往復潮流顯著影響，流向隨潮期反轉
-      residualKt = Number((driftSpeed * 0.28).toFixed(2));
-      m2AmpKt = Number((driftSpeed * 0.58).toFixed(2));
-      k1AmpKt = Number((driftSpeed * 0.30).toFixed(2));
-    } else if (nearestPort.id === "taichung") {
-      // 臺灣海峽中段：強勁 M2 半日往復急流 + 顯著 K1 日潮不等
-      residualKt = Number((driftSpeed * 0.30).toFixed(2));
-      m2AmpKt = Number((driftSpeed * 0.65).toFixed(2));
-      k1AmpKt = Number((driftSpeed * 0.25).toFixed(2));
-    }
+    // 區域氣候態餘流 + M2/K1 天文潮汐振幅 (kt) 與主軸方位角 (deg)
+    const regionCatalog = {
+      hualien:   { name: "太平洋黑潮主流區 (氣候態基線)", axisDeg: 18,  residualKt: 1.55, m2AmpKt: 0.35, k1AmpKt: 0.18 },
+      taipei:    { name: "臺灣海峽北部沿岸區 (氣候態基線)", axisDeg: 35,  residualKt: 0.38, m2AmpKt: 0.92, k1AmpKt: 0.42 },
+      keelung:   { name: "東北角陸棚潮流交匯區 (氣候態基線)", axisDeg: 65,  residualKt: 0.35, m2AmpKt: 0.78, k1AmpKt: 0.36 },
+      taichung:  { name: "臺灣海峽中段急流區 (氣候態基線)", axisDeg: 30,  residualKt: 0.45, m2AmpKt: 1.35, k1AmpKt: 0.48 },
+      kaohsiung: { name: "臺灣西南海域沿岸區 (氣候態基線)", axisDeg: 320, residualKt: 0.32, m2AmpKt: 0.65, k1AmpKt: 0.32 }
+    };
+    const cfg = regionCatalog[regionId] || { name: "臺灣周邊海域 (氣候態基線)", axisDeg: 35, residualKt: 0.40, m2AmpKt: 0.75, k1AmpKt: 0.30 };
 
-    const revAngle = (driftAngle + 180) % 360;
-    const tidalSummary = `餘流 ${residualKt}kt ｜ M2(12.42h) ±${m2AmpKt}kt (${driftAngle}°/${revAngle}°) ｜ K1(23.93h) ±${k1AmpKt}kt`;
+    // 計算事故起始時刻 (t=0) 之天文合成瞬時潮流向量
+    const axisRad = (cfg.axisDeg * Math.PI) / 180;
+    const vTidMaj0 = cfg.m2AmpKt * Math.cos(astro.phaseM2Rad) + cfg.k1AmpKt * Math.cos(astro.phaseK1Rad);
+    const vTidMin0 = cfg.m2AmpKt * 0.24 * Math.sin(astro.phaseM2Rad) + cfg.k1AmpKt * 0.18 * Math.sin(astro.phaseK1Rad);
+
+    const uE0 = (cfg.residualKt + vTidMaj0) * Math.sin(axisRad) + vTidMin0 * Math.cos(axisRad);
+    const uN0 = (cfg.residualKt + vTidMaj0) * Math.cos(axisRad) - vTidMin0 * Math.sin(axisRad);
+
+    const driftSpeed = Number(Math.max(0.1, Math.sqrt(uE0 * uE0 + uN0 * uN0)).toFixed(2));
+    const driftAngle = Math.round(((Math.atan2(uE0, uN0) * 180) / Math.PI + 360) % 360);
+    const compassText = formatBearing(driftAngle);
+    const revAngle = (cfg.axisDeg + 180) % 360;
+
+    const dispersionHeading = `初瞬合成朝 ${compassText} (${driftAngle}°)`;
+    const driftMechanism = `天文調和分析示意推估 (M2/K1 相位隨日期逐日推進約50分) ＋ 氣候態餘流 ${cfg.residualKt} kt`;
+    const tidalSummary = `餘流 ${cfg.residualKt}kt ｜ M2(12.42h) ±${cfg.m2AmpKt}kt (${cfg.axisDeg}°/${revAngle}°) ｜ K1(23.93h) ±${cfg.k1AmpKt}kt`;
 
     return {
-      currentSystem,
+      currentSystem: cfg.name,
+      axisDeg: cfg.axisDeg,
       driftAngle,
       driftSpeed,
       compassText,
       dispersionHeading,
       driftMechanism,
-      residualKt,
-      m2AmpKt,
-      k1AmpKt,
+      residualKt: cfg.residualKt,
+      m2AmpKt: cfg.m2AmpKt,
+      k1AmpKt: cfg.k1AmpKt,
+      phaseM2Rad: astro.phaseM2Rad,
+      phaseK1Rad: astro.phaseK1Rad,
       tidalSummary
     };
-  }
-
-  setOilType(oilType) {
-    this.spillSim.oilType = oilType === "diesel" ? "diesel" : "heavy_crude";
-    document.querySelectorAll(".spill-oiltype-btn").forEach((btn) => {
-      btn.classList.toggle("active", btn.dataset.oiltype === this.spillSim.oilType);
-    });
-    this.updateSpillSimulation();
   }
 
   /**
@@ -1420,93 +1412,133 @@ class TaiwanTideApp {
     });
     threatenedZones.sort((a, b) => b.probPct - a.probPct);
 
-    // 計算預估擱淺量機率區間 (P10 ~ P90，取代單一確定數值)
-    const baseBeached = weathering ? weathering.beachedTons : 0;
+    // 預估擱淺量 P10~P90 區間：若有 7 組物理擾動系集結果則直接採用真實分位數，否則以保守下/上限標示
     let p10Tons = 0;
     let p90Tons = 0;
-    if (baseBeached > 0.1) {
-      p10Tons = Math.max(0, baseBeached * 0.58);
-      p90Tons = Math.min(volume * 0.85, baseBeached * 1.48);
-    } else if (maxProbPct >= 15) {
-      // 尚未直接拍岸但具顯著擱淺機率時，提供潛在擱淺區間 (P10 ~ P90)
-      const potMass = (weathering ? weathering.seaRemainingTons : volume) * (maxProbPct / 100) * 0.35;
-      p10Tons = 0;
-      p90Tons = Math.min(volume * 0.75, potMass);
+    if (lagResult && lagResult.ensembleP10 !== undefined) {
+      p10Tons = lagResult.ensembleP10;
+      p90Tons = lagResult.ensembleP90;
+    } else if (weathering && weathering.beachedTons > 0.1) {
+      p10Tons = Math.max(0, weathering.beachedTons * 0.65);
+      p90Tons = Math.min(volume * 0.85, weathering.beachedTons * 1.35);
     }
+
+    // 實際受污子岸線長度 (拉格式優先採用粒子在岸段上的真實分佈跨度，避免整段 GeoJSON 線段高估)
+    const effectiveThreatKm = (lagResult && lagResult.actualBeachedLengthKm > 0)
+      ? lagResult.actualBeachedLengthKm
+      : Math.min(totalThreatKm, probSegments.length * 1.2);
 
     return {
       probSegments,
       threatenedZones,
       maxProbPct,
-      totalThreatKm,
+      totalThreatKm: effectiveThreatKm,
       p10Tons,
       p90Tons
     };
   }
 
+  setOilType(oilType) {
+    const valid = ["hfo", "crude", "diesel"];
+    this.spillSim.oilType = valid.includes(oilType) ? oilType : "hfo";
+    document.querySelectorAll(".spill-oiltype-btn").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.oiltype === this.spillSim.oilType);
+    });
+    this.updateSpillSimulation();
+  }
+
   /**
-   * 完整油污風化物理模型 (Oil Weathering: 蒸發、乳化膨脹、溶解分散與生物降解)
-   * 參考 NOAA ADIOS2 / Mackay 蒸發與乳化方程：
-   * - 蒸發 (Evaporation)：柴油揮發最快 (72h 可損失 55~65%)；重質原油較慢 (~20~24%)
-   * - 乳化 (Emulsification)：重質原油油包水含水率最高達 72%，體積可膨脹 2~3.6 倍
-   * - 溶解與自然分散 (Dissolution & Dispersion) ＋ 生物降解 (Biodegradation, 24h 後顯著提升)
+   * 取得油種物性參數 (NOAA ADIOS2 / 臺灣海域 24°C 水溫典型值)
+   * 明確區分：1) 船用重燃油 HFO (IFO-380) 2) 中質原油 (API 30°) 3) 船用柴油 MDO
    */
-  calculateOilWeathering(volumeTons, hours, windSpeed, oilType, beachedFrac) {
-    const isDiesel = oilType === "diesel";
+  getOilTypeParams(oilType) {
+    if (oilType === "diesel") {
+      return {
+        key: "diesel",
+        label: "船用柴油 (MDO)",
+        apiGravity: 35,
+        density: 0.85,        // t/m³
+        viscosityCp: 5,       // cP @ 24°C
+        spreadDiffScale: 1.25,
+        evapMax: 0.65,        // 柴油揮發最快
+        kEvap: 0.085,
+        dispMax: 0.14,
+        kDisp: 0.028,
+        kBio: 0.00018,        // 生物降解以週計 (72h 約 1.3%)
+        waterMax: 0.18,       // 低乳化傾向 (最高 ~1.22 倍)
+        kWater: 0.022,
+        split5: 0.35, h5_m: 0.00025,   // Bonn Code 5 (>200µm)
+        split4: 0.45, h4_m: 0.00009,   // Bonn Code 4 (50~200µm)
+        split13: 0.20, h13_m: 0.000012 // Bonn Code 1~3 (0.04~50µm)
+      };
+    }
+    if (oilType === "crude") {
+      return {
+        key: "crude",
+        label: "中質原油 (API 30°)",
+        apiGravity: 30,
+        density: 0.875,       // t/m³
+        viscosityCp: 25,      // cP @ 24°C
+        spreadDiffScale: 1.05,
+        evapMax: 0.36,        // 中等揮發
+        kEvap: 0.052,
+        dispMax: 0.09,
+        kDisp: 0.018,
+        kBio: 0.00009,        // 72h 約 0.65%
+        waterMax: 0.60,       // 中高度乳化 (最高 ~2.50 倍)
+        kWater: 0.038,
+        split5: 0.52, h5_m: 0.00032,
+        split4: 0.34, h4_m: 0.00010,
+        split13: 0.14, h13_m: 0.000014
+      };
+    }
+    // 預設：船用重燃油 HFO (IFO-380)
+    return {
+      key: "hfo",
+      label: "船用重燃油 (HFO)",
+      apiGravity: 15,
+      density: 0.96,          // t/m³ (重燃油高密度)
+      viscosityCp: 1800,      // cP @ 24°C (高黏度，受水溫強烈影響)
+      spreadDiffScale: 0.80,
+      evapMax: 0.18,          // 重燃油輕質餾分少，蒸發較慢
+      kEvap: 0.028,
+      dispMax: 0.05,
+      kDisp: 0.012,
+      kBio: 0.00004,          // 重油生物降解極慢 (72h 約 0.3%)
+      waterMax: 0.72,         // 強油包水乳化 (最高 ~3.57 倍體積膨脹)
+      kWater: 0.048,
+      split5: 0.70, h5_m: 0.00040,
+      split4: 0.24, h4_m: 0.00010,
+      split13: 0.06, h13_m: 0.000015
+    };
+  }
+
+  /**
+   * 完整油污風化物理模型 (Oil Weathering: 蒸發、乳化膨脹、溶解分散與慢速生物降解)
+   * - 採用嚴格序貫質量守恆：M_evap + M_dispBio + M_beached + M_sea ≡ M_0 (無無根據經驗修正係數)
+   * - 生物降解符合海面以「週」計之實際速率 (72h 內僅約 0.3%~1.3%)
+   */
+  calculateOilWeathering(volumeTons, hours, windSpeed, oilType, beachedParticleFrac) {
+    const params = this.getOilTypeParams(oilType);
     const W = Math.max(0, windSpeed);
     const t = Math.max(0.5, hours);
 
-    // 油種物理參數 (NOAA ADIOS2 典型值：密度、黏度、揮發、乳化與 Bonn Agreement 厚度分佈)
-    const params = isDiesel
-      ? {
-          label: "船用柴油 (MDO)",
-          density: 0.85,      // t/m³ (輕質低密度)
-          viscosityCp: 5,     // cP (低黏度，易攤薄成彩虹/金屬光澤油膜)
-          spreadDiffScale: 1.25,
-          evapMax: 0.66,      // 柴油最大蒸發比例 (損失最快)
-          kEvap: 0.085,       // 快速蒸發係數 (1/h)
-          dispMax: 0.14,      // 溶解與自然分散上限
-          kDisp: 0.028,
-          bioMax: 0.085,      // 生物降解上限 (24h 後顯著)
-          waterMax: 0.22,     // 柴油乳化含水率低
-          kWater: 0.025,
-          // Bonn Agreement 體積分配與代表厚度 (m)：Σ(A_k * h_k) = V_emul 嚴格質量守恆
-          split5: 0.35, h5_m: 0.00025,  // Code 5 連續真油 (>200µm，取 250µm)
-          split4: 0.45, h4_m: 0.00009,  // Code 4 不連續真油 (50~200µm，取 90µm)
-          split13: 0.20, h13_m: 0.000012 // Code 1~3 光澤/彩虹/金屬 (0.04~50µm，取 12µm)
-        }
-      : {
-          label: "重質原油 (HFO)",
-          density: 0.93,      // t/m³ (高密度重油)
-          viscosityCp: 350,   // cP (高黏度，油膜較厚集中於 Code 5)
-          spreadDiffScale: 0.85,
-          evapMax: 0.24,      // 重質原油蒸發較慢
-          kEvap: 0.032,
-          dispMax: 0.06,
-          kDisp: 0.014,
-          bioMax: 0.04,
-          waterMax: 0.72,     // 重質原油高含水乳化 (1/(1-0.72) ≈ 3.57 倍體積膨脹!)
-          kWater: 0.048,
-          // Bonn Agreement 體積分配與代表厚度 (m)：Σ(A_k * h_k) = V_emul 嚴格質量守恆
-          split5: 0.70, h5_m: 0.00040,  // Code 5 連續真油 (>200µm，取 400µm)
-          split4: 0.24, h4_m: 0.00010,  // Code 4 不連續真油 (50~200µm，取 100µm)
-          split13: 0.06, h13_m: 0.000015 // Code 1~3 光澤/彩虹/金屬 (0.04~50µm，取 15µm)
-        };
-
-    // 1. 蒸發比例 (受風速加成)
+    // 1. 蒸發比例 (Mackay 指數衰減 + 風速加成)
     const evapFrac = params.evapMax * (1 - Math.exp(-params.kEvap * (1 + 0.045 * W) * t));
 
     // 2. 溶解與自然分散比例 (受風浪能量加成)
     const dispFrac = params.dispMax * (1 - Math.exp(-params.kDisp * (1 + 0.035 * W) * t));
 
-    // 3. 生物降解比例 (前期緩慢，超過 24 小時後顯著上升)
-    const bioFrac = params.bioMax * ((t * t) / (t * t + 36 * 36));
+    // 3. 生物降解比例 (一階慢速衰減，實際以週計，72h 內佔比極小)
+    const bioFrac = 1 - Math.exp(-params.kBio * t);
 
-    // 4. 岸際擱淺比例與質量守恆計算 (確保各項總和嚴格等於 100% 原始外洩量)
-    const rawNaturalLoss = Math.min(0.90, evapFrac + dispFrac + bioFrac);
-    const availableForBeaching = Math.max(0, 1 - evapFrac * 0.65);
-    const effectiveBeachedFrac = Math.min(availableForBeaching * 0.85, Math.max(0, beachedFrac) * availableForBeaching);
-    const seaRemainingFrac = Math.max(0, 1 - rawNaturalLoss - effectiveBeachedFrac);
+    // 4. 嚴格序貫質量守恆 (自然損失後，剩餘油量依粒子實際擱淺比例分配至岸際與海面)
+    const naturalLossFrac = Math.min(0.90, evapFrac + dispFrac + bioFrac);
+    const remainingPoolFrac = Math.max(0, 1 - naturalLossFrac);
+    const clampedBeachRatio = Math.max(0, Math.min(1, beachedParticleFrac));
+
+    const effectiveBeachedFrac = remainingPoolFrac * clampedBeachRatio;
+    const seaRemainingFrac = remainingPoolFrac * (1 - clampedBeachRatio);
 
     const evapTons = volumeTons * evapFrac;
     const dispBioTons = volumeTons * (dispFrac + bioFrac);
@@ -1522,7 +1554,6 @@ class TaiwanTideApp {
     const emulsionVolM3 = rawOilVolM3 * emulsionFactor;
 
     // 6. 嚴格依質量守恆與 Bonn Agreement (BAOAC) 厚度分級反推各區段面積 (km²)
-    // A_k (km²) = (V_emul * split_k) / (h_k_m * 1e6)，保證 Σ(A_k * h_k) ≡ V_emul
     const code5AreaKm2 = (emulsionVolM3 * params.split5) / (params.h5_m * 1e6);
     const code4AreaKm2 = (emulsionVolM3 * params.split4) / (params.h4_m * 1e6);
     const code13AreaKm2 = (emulsionVolM3 * params.split13) / (params.h13_m * 1e6);
@@ -1530,13 +1561,18 @@ class TaiwanTideApp {
 
     return {
       label: params.label,
+      apiGravity: params.apiGravity,
       density: params.density,
       viscosityCp: params.viscosityCp,
       spreadDiffScale: params.spreadDiffScale,
+      split5: params.split5,
+      split4: params.split4,
+      split13: params.split13,
       evapTons,
       evapPct: evapFrac * 100,
       dispBioTons,
       dispBioPct: (dispFrac + bioFrac) * 100,
+      bioPct: bioFrac * 100,
       beachedTons,
       beachedPct: effectiveBeachedFrac * 100,
       seaRemainingTons,
@@ -1628,43 +1664,50 @@ class TaiwanTideApp {
 
   /**
    * 拉格朗日粒子追蹤核心求解器 (Lagrangian Particle Tracking)
-   * 參考 OpenDrift / GNOME / OilMap：
-   * 每一油滴粒子同時受 1) 海流餘流與半日潮橢圓潮流 2) 3%風漂移 + 北半球科氏力右偏 (+18°)
-   * 3) 1.5% Stokes 波浪漂流 4) 水平亂流隨機擴散 (Random Walk) 與海岸線擱淺阻截
+   * 依據審查修正：
+   * 1) N = 1,000 顆粒子 + 可見可重現 Seed
+   * 2) 支援水下釋放深度 (releaseDepthM) 與油滴粒徑浮升時間 (未浮出水面僅受水下海流平流)
+   * 3) 總表層風浪漂移 3.0% 不重複計算：Ekman 風剪 1.8% (+18°科氏右偏) + Stokes 波浪 1.2% (順風向)
+   * 4) 水平亂流擴散係數 Kh 依 Okubo (1971) / NOAA GNOME (~2.0~5.0 m²/s)
+   * 5) 每次海岸線接觸僅抽樣一次擱淺機率；未擱淺者依法線分量反射 (v_n -> -0.6 v_n) 避免步長累積偏差
+   * 6) 粒子分級比例嚴格對應油種 Bonn Agreement 體積分配 (split5 / split4 / split13)
    */
-  runLagrangianParticleTracking(originLat, originLng, hours, volume, seaCurrent, isRising) {
-    const N = 220; // 追蹤粒子數 (Lagrangian oil parcels)
+  runLagrangianParticleTracking(originLat, originLng, hours, volume, seaCurrent, options = {}) {
+    const N = options.N || 1000;
     const dtHours = 0.5;
     const dtSec = dtHours * 3600;
     const steps = Math.max(1, Math.round(hours / dtHours));
 
-    const seed = Math.floor(Math.abs(originLat * 10000) * 73 + Math.abs(originLng * 10000) * 31 + volume * 13);
+    const oilParams = this.getOilTypeParams(this.spillSim.oilType);
+    const seed = options.seed !== undefined
+      ? (options.seed >>> 0)
+      : ((Math.floor(Math.abs(originLat * 10000) * 73 + Math.abs(originLng * 10000) * 31 + volume * 13)) >>> 0);
     const rng = this.mulberry32(seed);
 
-    const driftAngleRad = (seaCurrent.driftAngle * Math.PI) / 180;
-    const driftSpeedMs = seaCurrent.driftSpeed * 0.5144; // 節 -> m/s
-    const windSpeed = this.spillSim.windSpeed;           // m/s
-    const windDirRad = (this.spillSim.windDir * Math.PI) / 180;
+    const axisRad = ((seaCurrent.axisDeg !== undefined ? seaCurrent.axisDeg : seaCurrent.driftAngle) * Math.PI) / 180;
+    const currMult = options.currMult || 1.0;
+    const windSpeed = Math.max(0, (options.windSpeed !== undefined ? options.windSpeed : this.spillSim.windSpeed));
+    const windDir = ((options.windDir !== undefined ? options.windDir : this.spillSim.windDir) % 360 + 360) % 360;
+    const windDirRad = (windDir * Math.PI) / 180;
+    const releaseDepthM = Math.max(0, this.spillSim.releaseDepthM || 0);
 
-    // 北半球科氏力 Ekman 表面風漂移右偏角 (+18°)
+    // 總風浪漂移 3.0% 明確拆解 (不重複計算)：Ekman 風剪 1.8% (+18°右偏) + Stokes 波浪 1.2% (順風向)
     const coriolisDeflectionDeg = 18;
-    const windDriftRad = ((this.spillSim.windDir + coriolisDeflectionDeg) * Math.PI) / 180;
+    const ekmanRad = ((windDir + coriolisDeflectionDeg) * Math.PI) / 180;
+    const uEkmanE = 0.018 * windSpeed * Math.sin(ekmanRad);
+    const uEkmanN = 0.018 * windSpeed * Math.cos(ekmanRad);
+    const uStokesE = 0.012 * windSpeed * Math.sin(windDirRad);
+    const uStokesN = 0.012 * windSpeed * Math.cos(windDirRad);
 
-    // 風漂移 (3% 經驗係數) + Stokes 波浪漂流 (1.5% 順風向)
-    const uWindE = 0.03 * windSpeed * Math.sin(windDriftRad);
-    const uWindN = 0.03 * windSpeed * Math.cos(windDriftRad);
-    const uStokesE = 0.015 * windSpeed * Math.sin(windDirRad);
-    const uStokesN = 0.015 * windSpeed * Math.cos(windDirRad);
-
-    // 水平亂流擴散係數 Kh (m²/s，隨油種黏度與風浪差異調整：柴油低黏度擴散較快、重油較慢)
-    const s_v = Math.pow(volume / 300, 0.333);
-    const oilDiffMult = this.spillSim.oilType === "diesel" ? 1.25 : 0.85;
-    const Kh = (12 + 0.65 * windSpeed + 5.0 * s_v) * oilDiffMult;
+    // 水平亂流擴散係數 Kh (m²/s)：依 Okubo (1971) / NOAA GNOME 中尺度典型範圍 (1.8 ~ 5.0 m²/s)
+    const Kh = (1.8 + 0.18 * windSpeed) * oilParams.spreadDiffScale;
     const diffSigmaM = Math.sqrt(2 * Kh * dtSec);
 
-    // 初期重力-慣性初始擴展半徑 (約 180~350 公尺)
-    const initRadiusM = 220 * s_v;
+    // 初始釋放半徑與水下浮升速度 (Stokes/浮力經驗公式，依油滴粒徑 d 120~1400µm 與密度差 Δρ)
+    const s_v = Math.pow(volume / 300, 0.333);
+    const initRadiusM = 120 * s_v;
     const cosLat0 = Math.cos((originLat * Math.PI) / 180);
+    const deltaRho = Math.max(0.03, 1.025 - oilParams.density); // 海水密度 1.025 t/m³
 
     const particles = [];
     for (let i = 0; i < N; i++) {
@@ -1672,35 +1715,43 @@ class TaiwanTideApp {
       const th0 = rng() * 2 * Math.PI;
       const pLat = originLat + (r0 * Math.cos(th0)) / 111320;
       const pLng = originLng + (r0 * Math.sin(th0)) / (111320 * cosLat0);
+
+      // 對數常態油滴粒徑 (mm: 0.12 ~ 1.4 mm) 決定浮升速率 w_b (m/s)
+      const dropletMm = Math.max(0.12, Math.min(1.4, Math.exp(-0.9 + 0.55 * this.randGaussian(rng))));
+      const riseSpeedMs = Math.min(0.12, Math.max(0.002, 0.095 * Math.sqrt(deltaRho) * Math.pow(dropletMm, 1.25)));
+
       particles.push({
         lat: pLat,
         lng: pLng,
+        depthM: releaseDepthM,
+        riseSpeedMs,
         beached: false,
         segment: null,
-        windFactor: 0.85 + rng() * 0.30 // 粒子間微幅浮力/風曳力差異
+        testedSegKey: null, // 防止貼岸粒子每個時間步長重複抽樣擱淺機率
+        windFactor: 0.88 + rng() * 0.24
       });
     }
 
     const trajectory = [[originLat, originLng]];
     const milestonePts = {};
-    const omegaM2 = (2 * Math.PI) / 12.42; // 主要太陰半日潮 M2 角頻率 (rad/hr)
-    const omegaK1 = (2 * Math.PI) / 23.93; // 主要太陰太陽全日潮 K1 角頻率 (rad/hr)
-    const phaseM2 = isRising ? 0 : Math.PI;
-    const phaseK1 = isRising ? 0.4 : Math.PI + 0.4;
+    const omegaM2 = (2 * Math.PI) / 12.4206;
+    const omegaK1 = (2 * Math.PI) / 23.9345;
+    const phaseM2 = seaCurrent.phaseM2Rad || 0;
+    const phaseK1 = seaCurrent.phaseK1Rad || 0;
 
-    const vResMs = (seaCurrent.residualKt || driftSpeed * 0.35) * 0.5144;
-    const vM2Ms  = (seaCurrent.m2AmpKt    || driftSpeed * 0.50) * 0.5144;
-    const vK1Ms  = (seaCurrent.k1AmpKt    || driftSpeed * 0.22) * 0.5144;
+    const vResMs = (seaCurrent.residualKt || 0.40) * 0.5144 * currMult;
+    const vM2Ms  = (seaCurrent.m2AmpKt    || 0.75) * 0.5144 * currMult;
+    const vK1Ms  = (seaCurrent.k1AmpKt    || 0.30) * 0.5144 * currMult;
 
     for (let step = 1; step <= steps; step++) {
       const tHr = step * dtHours;
 
-      // 背景餘流 + M2 (12.42h) 半日往復橢圓潮流 + K1 (23.93h) 全日潮流分量 (呈現真實流向轉變)
+      // J2000 天文潮汐調和分析：背景餘流 + M2 (12.42h) + K1 (23.93h) 旋轉橢圓潮流
       const vTidMaj = vM2Ms * Math.cos(omegaM2 * tHr + phaseM2) + vK1Ms * Math.cos(omegaK1 * tHr + phaseK1);
       const vTidMin = vM2Ms * 0.24 * Math.sin(omegaM2 * tHr + phaseM2) + vK1Ms * 0.18 * Math.sin(omegaK1 * tHr + phaseK1);
 
-      const uCurrE = (vResMs + vTidMaj) * Math.sin(driftAngleRad) + vTidMin * Math.cos(driftAngleRad);
-      const uCurrN = (vResMs + vTidMaj) * Math.cos(driftAngleRad) - vTidMin * Math.sin(driftAngleRad);
+      const uCurrE = (vResMs + vTidMaj) * Math.sin(axisRad) + vTidMin * Math.cos(axisRad);
+      const uCurrN = (vResMs + vTidMaj) * Math.cos(axisRad) - vTidMin * Math.sin(axisRad);
 
       let sumLat = 0, sumLng = 0, activeCnt = 0;
 
@@ -1708,42 +1759,81 @@ class TaiwanTideApp {
         const p = particles[i];
         if (p.beached) continue;
 
-        const uTotalE = uCurrE + (uWindE + uStokesE) * p.windFactor;
-        const uTotalN = uCurrN + (uWindN + uStokesN) * p.windFactor;
+        // 水下浮升物理：未浮出水面 (depthM > 0) 時僅受水下海流 (0.75倍表層流) 推動，不受表層風漂移與 Stokes 影響
+        let isSurfaced = true;
+        if (p.depthM > 0) {
+          p.depthM = Math.max(0, p.depthM - p.riseSpeedMs * dtSec);
+          isSurfaced = p.depthM <= 0;
+        }
+
+        const uTotalE = isSurfaced
+          ? (uCurrE + (uEkmanE + uStokesE) * p.windFactor)
+          : (uCurrE * 0.75);
+        const uTotalN = isSurfaced
+          ? (uCurrN + (uEkmanN + uStokesN) * p.windFactor)
+          : (uCurrN * 0.75);
 
         const dxM = uTotalE * dtSec + this.randGaussian(rng) * diffSigmaM;
         const dyM = uTotalN * dtSec + this.randGaussian(rng) * diffSigmaM;
 
         const cosLat = Math.cos((p.lat * Math.PI) / 180);
-        const nextLat = p.lat + dyM / 111320;
-        const nextLng = p.lng + dxM / (111320 * cosLat);
+        let nextLat = p.lat + dyM / 111320;
+        let nextLng = p.lng + dxM / (111320 * cosLat);
 
-        // 僅在臺灣陸地包圍盒內執行海岸線機率性擱淺檢驗 (依岸線 ESI 滯留係數判定擱淺或沿岸再漂移)
+        // 臺灣陸地包圍盒內執行海岸線接觸檢測 (每次接觸事件僅抽樣一次擱淺機率 + 法向速度反射)
         if (nextLng >= 119.75 && nextLng <= 122.25 && nextLat >= 21.65 && nextLat <= 25.55) {
           const check = this.clampRayToCoast(p.lng, p.lat, nextLng, nextLat);
-          if (check.hit) {
-            const esi = this.getShorelineSensitivity(check.lat, check.lng, check.segment ? check.segment.county : "");
-            if (rng() < esi.retention) {
-              // 機率性擱淺附著於岸線 (紅樹林/珊瑚礁/養殖區滯留率高)
-              p.lat = check.lat;
-              p.lng = check.lng;
-              p.beached = true;
-              p.segment = check.segment;
-              continue;
-            } else {
-              // 反射型岩岸/消波塊：未完全擱淺，粒子回彈至海側繼續沿岸漂移
-              p.lat = check.lat;
-              p.lng = check.lng;
-              sumLat += p.lat;
-              sumLng += p.lng;
-              activeCnt++;
-              continue;
+          if (check.hit && check.segment) {
+            const seg = check.segment;
+            const segKey = `${seg.p1[0].toFixed(4)},${seg.p1[1].toFixed(4)}`;
+            const esi = this.getShorelineSensitivity(check.lat, check.lng, seg.county);
+
+            // 每次接觸岸段僅抽樣一次擱淺機率，消除時間步長累積偏差
+            if (p.testedSegKey !== segKey) {
+              p.testedSegKey = segKey;
+              if (rng() < esi.retention) {
+                p.lat = check.lat;
+                p.lng = check.lng;
+                p.beached = true;
+                p.segment = seg;
+                continue;
+              }
             }
+
+            // 未擱淺：依法線分量反向折減 (v_n -> -0.6 v_n) 並保留沿岸切向分量，將粒子反射回海側
+            const tx = (seg.p2[0] - seg.p1[0]) * cosLat;
+            const ty = seg.p2[1] - seg.p1[1];
+            const tLen = Math.sqrt(tx * tx + ty * ty) || 1;
+            const utx = tx / tLen, uty = ty / tLen;
+            // 外法向量 (指向海側方向)
+            let nx = -uty, ny = utx;
+            if (nx * (p.lng - check.lng) * cosLat + ny * (p.lat - check.lat) < 0) {
+              nx = -nx; ny = -ny;
+            }
+            const vn = dxM * nx + dyM * ny;
+            const vt = dxM * utx + dyM * uty;
+            const refDxM = vt * utx + Math.abs(vn) * 0.6 * nx;
+            const refDyM = vt * uty + Math.abs(vn) * 0.6 * ny;
+
+            const refLat = check.lat + (refDyM * 0.35) / 111320;
+            const refLng = check.lng + (refDxM * 0.35) / (111320 * cosLat);
+            if (!this.isPointOnLand(refLng, refLat)) {
+              p.lat = refLat;
+              p.lng = refLng;
+            } else {
+              p.lat = check.lat;
+              p.lng = check.lng;
+            }
+            sumLat += p.lat;
+            sumLng += p.lng;
+            activeCnt++;
+            continue;
           }
         }
 
         p.lat = nextLat;
         p.lng = nextLng;
+        p.testedSegKey = null; // 離開岸段後重置接觸狀態
         sumLat += p.lat;
         sumLng += p.lng;
         activeCnt++;
@@ -1755,7 +1845,6 @@ class TaiwanTideApp {
           cLat = sumLat / activeCnt;
           cLng = sumLng / activeCnt;
         } else {
-          // 全部粒子已擱淺：取全體平均位置
           let aLat = 0, aLng = 0;
           for (let i = 0; i < N; i++) { aLat += particles[i].lat; aLng += particles[i].lng; }
           cLat = aLat / N;
@@ -1768,7 +1857,6 @@ class TaiwanTideApp {
       }
     }
 
-    // 統計質心、擴散面積、擱淺段與粒子分級
     const lastCenter = trajectory[trajectory.length - 1];
     const centerLat = lastCenter[0];
     const centerLng = lastCenter[1];
@@ -1776,18 +1864,25 @@ class TaiwanTideApp {
     const activeParticles = [];
     const beachedParticles = [];
     const touchedSegMap = new Map();
+    const segBeachedPts = new Map();
     let maxDistNm = 0;
+    let submergedCount = 0;
 
     for (let i = 0; i < N; i++) {
       const p = particles[i];
       const dNm = this.getHaversineDistanceNm(originLat, originLng, p.lat, p.lng);
       if (dNm > maxDistNm) maxDistNm = dNm;
+      if (p.depthM > 0) submergedCount++;
 
       if (p.beached) {
         beachedParticles.push(p);
         if (p.segment) {
           const key = `${p.segment.p1[0].toFixed(4)},${p.segment.p1[1].toFixed(4)}`;
-          if (!touchedSegMap.has(key)) touchedSegMap.set(key, p.segment);
+          if (!touchedSegMap.has(key)) {
+            touchedSegMap.set(key, p.segment);
+            segBeachedPts.set(key, []);
+          }
+          segBeachedPts.get(key).push([p.lat, p.lng]);
         }
       } else {
         const dCenterKm = this.getHaversineDistanceNm(centerLat, centerLng, p.lat, p.lng) * 1.852;
@@ -1796,35 +1891,40 @@ class TaiwanTideApp {
       }
     }
 
-    // 依距核心距離分級為重度核心 (20%)、中度乳化 (35%)、輕度油光 (45%)
+    // 計算實際受污子岸線長度 (以各岸段內擱淺粒子實際分佈跨度加總，避免整段 GeoJSON 線段高估)
+    let actualBeachedLengthKm = 0;
+    segBeachedPts.forEach((pts, key) => {
+      const seg = touchedSegMap.get(key);
+      if (!seg || pts.length === 0) return;
+      if (pts.length === 1) {
+        actualBeachedLengthKm += Math.min(seg.lenKm, 0.25);
+      } else {
+        let maxSpanKm = 0;
+        for (let a = 0; a < pts.length; a++) {
+          for (let b = a + 1; b < pts.length; b++) {
+            const dKm = this.getHaversineDistanceNm(pts[a][0], pts[a][1], pts[b][0], pts[b][1]) * 1.852;
+            if (dKm > maxSpanKm) maxSpanKm = dKm;
+          }
+        }
+        actualBeachedLengthKm += Math.min(seg.lenKm, Math.max(0.25, maxSpanKm));
+      }
+    });
+
+    // 嚴格對應油種 Bonn Agreement 體積分配比例進行地圖粒子分級 (修正地圖與面積表不一致問題)
     activeParticles.sort((a, b) => a.dCenterKm - b.dCenterKm);
     const nAct = activeParticles.length;
+    const c5Cutoff = oilParams.split5;
+    const c4Cutoff = oilParams.split5 + oilParams.split4;
     activeParticles.forEach((p, idx) => {
       const ratio = idx / Math.max(1, nAct);
-      if (ratio < 0.22) p.tier = "heavy";
-      else if (ratio < 0.58) p.tier = "mod";
+      if (ratio < c5Cutoff) p.tier = "heavy";
+      else if (ratio < c4Cutoff) p.tier = "mod";
       else p.tier = "sheen";
     });
 
-    // 由粒子空間分佈標準差估算等效涵蓋面積 (km²)
-    let varX = 0, varY = 0;
-    const refPts = nAct >= 5 ? activeParticles : particles;
-    refPts.forEach((p) => {
-      const dxKm = (p.lng - centerLng) * 111.32 * Math.cos((centerLat * Math.PI) / 180);
-      const dyKm = (p.lat - centerLat) * 111.32;
-      varX += dxKm * dxKm;
-      varY += dyKm * dyKm;
-    });
-    const sigX = Math.max(0.25, Math.sqrt(varX / Math.max(1, refPts.length)));
-    const sigY = Math.max(0.25, Math.sqrt(varY / Math.max(1, refPts.length)));
-
-    const sheenAreaKm2 = Math.PI * (2.2 * sigX) * (2.2 * sigY) * (0.65 + 0.35 * s_v);
-    const modAreaKm2 = sheenAreaKm2 * 0.36;
-    const heavyAreaKm2 = sheenAreaKm2 * 0.11;
-
-    // 合成淨漂移方向與速率 (供面板顯示)
-    const netE = driftSpeedMs * 0.42 * Math.sin(driftAngleRad) + uWindE + uStokesE;
-    const netN = driftSpeedMs * 0.42 * Math.cos(driftAngleRad) + uWindN + uStokesN;
+    // 合成淨漂移方向與速率
+    const netE = vResMs * Math.sin(axisRad) + uEkmanE + uStokesE;
+    const netN = vResMs * Math.cos(axisRad) + uEkmanN + uStokesN;
     const netSpeedKt = Math.sqrt(netE * netE + netN * netN) / 0.5144;
     const netAngleDeg = Math.round(((Math.atan2(netE, netN) * 180) / Math.PI + 360) % 360);
 
@@ -1833,18 +1933,58 @@ class TaiwanTideApp {
       activeParticles,
       beachedParticles,
       touchedSegments: Array.from(touchedSegMap.values()),
+      actualBeachedLengthKm,
+      submergedCount,
       trajectory,
       milestonePts,
       centerLat,
       centerLng,
-      heavyAreaKm2,
-      modAreaKm2,
-      sheenAreaKm2,
       maxRadiusNm: Math.max(0.2, maxDistNm),
       netSpeedKt,
       netAngleDeg,
+      Kh,
+      seed,
       N
     };
+  }
+
+  /**
+   * 執行 7 組物理擾動系集推演 (Ensemble Forecast) 取得真實 P10 與 P90 擱淺油量分位數
+   * 擾動項目：風速 ±20%、風向 ±15°、海流 ±15%、不同 PRNG 種子
+   */
+  runStrandingEnsemble(originLat, originLng, hours, volume, seaCurrent) {
+    const perturbations = [
+      { dWs: 1.00, dWd: 0,   cM: 1.00, sOff: 101 },
+      { dWs: 0.80, dWd: -15, cM: 0.85, sOff: 211 },
+      { dWs: 1.20, dWd: +15, cM: 1.15, sOff: 307 },
+      { dWs: 1.15, dWd: -12, cM: 0.90, sOff: 401 },
+      { dWs: 0.85, dWd: +12, cM: 1.10, sOff: 509 },
+      { dWs: 1.00, dWd: -15, cM: 1.15, sOff: 613 },
+      { dWs: 1.00, dWd: +15, cM: 0.85, sOff: 719 }
+    ];
+
+    const beachedTonsList = [];
+    for (let m = 0; m < perturbations.length; m++) {
+      const cfg = perturbations[m];
+      const ws = Math.max(0, this.spillSim.windSpeed * cfg.dWs);
+      const wd = ((this.spillSim.windDir + cfg.dWd) % 360 + 360) % 360;
+      const res = this.runLagrangianParticleTracking(originLat, originLng, hours, volume, seaCurrent, {
+        N: 120,
+        windSpeed: ws,
+        windDir: wd,
+        currMult: cfg.cM,
+        seed: (Math.floor(Math.abs(originLat * 10000)) + cfg.sOff * 97) >>> 0
+      });
+      const bFrac = res.beachedParticles.length / res.N;
+      const w = this.calculateOilWeathering(volume, hours, ws, this.spillSim.oilType, bFrac);
+      beachedTonsList.push(w.beachedTons);
+    }
+
+    beachedTonsList.sort((a, b) => a - b);
+    // 7 組排序後，index 0~1 線性內插為 P10，index 5~6 線性內插為 P90
+    const p10Tons = beachedTonsList[0] * 0.4 + beachedTonsList[1] * 0.6;
+    const p90Tons = beachedTonsList[5] * 0.4 + beachedTonsList[6] * 0.6;
+    return { p10Tons, p90Tons, members: beachedTonsList.length };
   }
 
   /**
@@ -1870,12 +2010,8 @@ class TaiwanTideApp {
       }
     });
 
-    // 2. 結合該商港當前之氣象署實時天文潮位狀態 (漲潮 / 退潮)
-    const tideCalc = this.calculateRealtimeTide(nearestPort, this.now);
-    const isRising = tideCalc.isRising;
-
-    // 3. 台灣近海水文潮流與海流現況動態耦合
-    const seaCurrent = this.calculateSeaCurrent(originLat, originLng, isRising, nearestPort);
+    // 2. 依 J2000.0 天文調和分析 (M2/K1) 與臺灣海域氣候態餘流推估海流 (不依賴靜態 HH:MM 時刻表)
+    const seaCurrent = this.calculateSeaCurrent(originLat, originLng, nearestPort);
     const driftAngle = seaCurrent.driftAngle;
     const driftSpeed = seaCurrent.driftSpeed;
     const isLagrangian = this.spillSim.model === "lagrangian";
@@ -1904,7 +2040,12 @@ class TaiwanTideApp {
     const activeWindForWeathering = isLagrangian ? this.spillSim.windSpeed : 6;
 
     if (isLagrangian) {
-      lagResult = this.runLagrangianParticleTracking(originLat, originLng, hours, volume, seaCurrent, isRising);
+      lagResult = this.runLagrangianParticleTracking(originLat, originLng, hours, volume, seaCurrent);
+      // 執行 7 組物理擾動系集推演取得真實 P10 / P90 擱淺分位數
+      const ens = this.runStrandingEnsemble(originLat, originLng, hours, volume, seaCurrent);
+      lagResult.ensembleP10 = ens.p10Tons;
+      lagResult.ensembleP90 = ens.p90Tons;
+
       centerLat = lagResult.centerLat;
       centerLng = lagResult.centerLng;
       touchedSegments = lagResult.touchedSegments;
@@ -1920,11 +2061,16 @@ class TaiwanTideApp {
       maxRadiusNm = lagResult.maxRadiusNm;
       displayAngle = lagResult.netAngleDeg;
       displaySpeed = Number(lagResult.netSpeedKt.toFixed(1));
-      displayMechanism = `拉格朗日 ${lagResult.N} 粒子 (${weathering.label}, ρ=${weathering.density}) ｜ 餘流+M2/K1潮汐 + 風速 ${this.spillSim.windSpeed} m/s (3%風+18°科氏+Stokes) + 風化乳化 ×${weathering.emulsionFactor.toFixed(1)}`;
+      const depthNote = this.spillSim.releaseDepthM > 0 ? `水下 ${this.spillSim.releaseDepthM}m 浮升釋放 (未浮出 ${lagResult.submergedCount} 顆)` : "海面釋放";
+      displayMechanism = `拉格朗日 ${lagResult.N} 粒子 (${weathering.label}, ${depthNote}) ｜ 總風浪3% (Ekman 1.8%+18° / Stokes 1.2%) + Kh=${lagResult.Kh.toFixed(1)} m²/s + ${this.spillSim.windSeasonLabel}`;
+
+      const metaRowEl = document.getElementById("lagrangian-meta-row");
+      if (metaRowEl) {
+        metaRowEl.textContent = `N=${lagResult.N} ｜ Seed:#${lagResult.seed} ｜ 7組系集 ｜ ${this.spillSim.windSeasonLabel}`;
+      }
 
       if (isBeached) {
-        touchedSegments.forEach((seg) => { beachedCoastlineKm += seg.lenKm; });
-        beachedCoastlineKm = Math.max(0.4, beachedCoastlineKm);
+        beachedCoastlineKm = lagResult.actualBeachedLengthKm;
         touchedCountyNames = Array.from(new Set(touchedSegments.map((s) => s.county).filter(Boolean)));
         if (touchedCountyNames.length === 0) touchedCountyNames = [nearestPort.county];
       }
@@ -2065,10 +2211,11 @@ class TaiwanTideApp {
 
     // Layer 1~3: 依模型渲染油污視覺化 (拉格朗日粒子雲 vs 菲氏三層多邊形)
     if (isLagrangian && lagResult) {
-      // 1) 外圍粒子雲半透明凸包範圍 (便於辨識整體擴散輪廓)
+      // 1) 外圍粒子雲半透明凸包範圍 (明確區分「凸包幾何面積」與「質量守恆油膜實際覆蓋總面積」)
       const cloudCoords = lagResult.activeParticles.map((p) => [p.lat, p.lng]);
       if (cloudCoords.length >= 3) {
         const hullPts = this.computeConvexHull(cloudCoords);
+        const hullGeomAreaKm2 = this.computePolygonAreaKm2(hullPts);
         L.polygon(hullPts, {
           color: "#eab308",
           weight: 1.2,
@@ -2077,7 +2224,13 @@ class TaiwanTideApp {
           fillOpacity: 0.12,
           interactive: true
         })
-          .bindTooltip(`🧪 拉格朗日粒子追蹤外圍包絡 (${lagResult.N} 粒子)<br>涵蓋面積：${sheenAreaKm2.toFixed(1)} km² ｜ 最遠半徑：${maxRadiusNm.toFixed(1)} nm<br>海面粒子：${lagResult.activeParticles.length} 顆 ｜ 岸際擱淺：${lagResult.beachedParticles.length} 顆`, { sticky: true })
+          .bindTooltip(
+            `🧪 拉格朗日粒子雲外圍凸包 (${lagResult.N} 粒子 ｜ Seed #${lagResult.seed})<br>` +
+            `凸包幾何包絡面積：${hullGeomAreaKm2.toFixed(2)} km²<br>` +
+            `質量守恆油膜總面積：${weathering.totalConservedAreaKm2.toFixed(2)} km² (Bonn C1~C5)<br>` +
+            `海面活動：${lagResult.activeParticles.length} 顆 ｜ 岸際擱淺：${lagResult.beachedParticles.length} 顆`,
+            { sticky: true }
+          )
           .addTo(this.spillLayerGroup);
       }
 
@@ -2351,18 +2504,12 @@ class TaiwanTideApp {
     const tidalConstEl = document.getElementById("spill-tidal-constituents");
 
     if (this.currentDataMeta) {
-      const ageMin = Math.floor((this.now.getTime() - this.currentDataMeta.updatedAt.getTime()) / 60000);
-      const pad2 = (n) => String(n).padStart(2, "0");
-      const dt = this.currentDataMeta.updatedAt;
-      const tsStr = `${dt.getFullYear()}-${pad2(dt.getMonth() + 1)}-${pad2(dt.getDate())} ${pad2(dt.getHours())}:${pad2(dt.getMinutes())}`;
-      if (tsEl) tsEl.textContent = `基準：${tsStr}`;
+      if (tsEl) tsEl.textContent = `基線：${this.currentDataMeta.baselineVersion}`;
       if (freshBadgeEl) {
-        freshBadgeEl.textContent = ageMin >= 30
-          ? `⚠️ 資料已逾 ${ageMin} 分鐘 (非即時實測)`
-          : "⚠️ 離線調和推估 (非即時實測)";
+        freshBadgeEl.textContent = "⚠️ 離線天文調和推估 (非即時觀測)";
       }
       if (srcDescEl) {
-        srcDescEl.textContent = `來源：${this.currentDataMeta.source}（無即時浮標/CMEMS 連線時顯示警示，不靜默冒充實測值）`;
+        srcDescEl.textContent = `來源：${this.currentDataMeta.source}（未連線任何即時浮標或 API，基準日期為靜態模型版本日）`;
       }
     }
     if (tidalConstEl) {
@@ -2389,7 +2536,7 @@ class TaiwanTideApp {
 
       const wPropsEl = document.getElementById("weather-oil-props");
       if (wPropsEl) {
-        wPropsEl.textContent = `密度 ${weathering.density} t/m³ ｜ 黏度 ${weathering.viscosityCp} cP ｜ 原始體積 ${(volume / weathering.density).toFixed(0)} m³`;
+        wPropsEl.textContent = `API ${weathering.apiGravity}° ｜ ρ=${weathering.density} t/m³ ｜ μ(24°C)=${weathering.viscosityCp} cP`;
       }
 
       const wEvapEl = document.getElementById("weather-evap");

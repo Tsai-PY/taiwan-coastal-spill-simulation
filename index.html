@@ -141,23 +141,30 @@
               <span class="model-sub">海流+3%風+潮+科氏力</span>
             </button>
           </div>
-          <!-- 拉格式專屬風場參數列 -->
+          <!-- 拉格式專屬風場與水下釋放深度參數列 -->
           <div class="lagrangian-wind-bar" id="lagrangian-wind-bar">
             <div class="wind-input-item">
-              <label for="input-wind-speed">💨 風速 (m/s)</label>
-              <input type="number" id="input-wind-speed" min="0" max="35" step="1" value="8" title="海面 10m 風速 (風漂移取約 3%，Stokes 漂流取約 1.5%)">
+              <label for="input-wind-speed">💨 風速m/s</label>
+              <input type="number" id="input-wind-speed" min="0" max="35" step="1" value="9" title="海面 10m 風速 (總風浪漂移 3.0% = Ekman 1.8% 右偏 +18° + Stokes 1.2% 順風向)">
             </div>
             <div class="wind-input-item">
-              <label for="input-wind-dir">🧭 風吹向 (°)</label>
-              <input type="number" id="input-wind-dir" min="0" max="359" step="5" value="210" title="風吹往方向方位角 (0°=北, 90°=東, 180°=南, 210°=東北季風往西南吹)">
+              <label for="input-wind-dir">🧭 風吹向°</label>
+              <input type="number" id="input-wind-dir" min="0" max="359" step="5" value="215" title="風吹往方向方位角 (依當月臺灣季風氣候態自動預帶，可手動調整)">
+            </div>
+            <div class="wind-input-item">
+              <label for="input-release-depth">⚓ 水深m</label>
+              <input type="number" id="input-release-depth" min="0" max="200" step="5" value="30" title="沉船油艙水下釋放深度 (m)；0m=海面洩漏，>0m=水下釋放並計算油滴粒徑浮升時間">
+            </div>
+            <div class="lagrangian-meta-row" id="lagrangian-meta-row">
+              N=1,000 ｜ Seed: #-- ｜ 7組系集 P10-P90
             </div>
           </div>
         </div>
 
-        <!-- 2. 原油外洩量等級與油種 -->
+        <!-- 2. 油料外洩規模與油種 -->
         <div class="spill-section spill-volume-section">
           <div class="spill-section-label spill-volume-label">
-            <span>⚠️ 原油外洩規模 (重質原油 / 重柴油)</span>
+            <span>⚠️ 油料外洩規模與油種 (HFO / 原油 / 柴油)</span>
           </div>
           <div class="spill-volume-grid">
             <button class="spill-vol-btn" data-volume="50">
@@ -174,10 +181,13 @@
             </button>
           </div>
           <div class="spill-oiltype-grid">
-            <button class="spill-oiltype-btn active" data-oiltype="heavy_crude" title="重質原油/燃料油：蒸發慢、極易乳化 (體積可膨脹 2~3.6 倍)、殘留久">
-              🛢️ 重質原油
+            <button class="spill-oiltype-btn active" data-oiltype="hfo" title="船用重燃油 (HFO / IFO-380)：密度 0.96 t/m³、API 15°、24°C 黏度 1,800 cP，蒸發慢、極易乳化 (最高 3.6 倍膨脹)">
+              🛢️ 船用重油
             </button>
-            <button class="spill-oiltype-btn" data-oiltype="diesel" title="船用重柴油：蒸發損失極快 (24h 後顯著減量)、乳化程度低">
+            <button class="spill-oiltype-btn" data-oiltype="crude" title="中質原油 (API 30°)：密度 0.875 t/m³、24°C 黏度 25 cP，中等揮發 (~35%) 與中高度乳化 (最高 2.5 倍膨脹)">
+              ⚫ 中質原油
+            </button>
+            <button class="spill-oiltype-btn" data-oiltype="diesel" title="船用柴油 (MDO)：密度 0.85 t/m³、API 35°、24°C 黏度 5 cP，蒸發極快 (~65%)、乳化程度低">
               ⛽ 船用柴油
             </button>
           </div>
@@ -238,14 +248,14 @@
             <span class="current-box-title">🌊 海流與潮汐分量推估 (M2 + K1)</span>
             <span class="current-live-badge" id="spill-current-system">黑潮主流系統</span>
           </div>
-          <!-- 資料來源、更新時間戳記與離線推估警示 -->
+          <!-- 資料來源、靜態基線版本與離線推估警示 -->
           <div class="current-source-banner" id="current-source-banner">
             <div class="source-warn-row">
-              <span class="source-warn-badge" id="current-freshness-badge">⚠️ 調和推估模式</span>
-              <span class="source-time" id="current-data-timestamp">更新：--</span>
+              <span class="source-warn-badge" id="current-freshness-badge">⚠️ 離線天文調和推估 (非即時)</span>
+              <span class="source-time" id="current-data-timestamp">基線：2026-09-26</span>
             </div>
             <div class="source-desc" id="current-source-desc">
-              來源：CWA 潮汐調和常數 + CMEMS/HYCOM 區域餘流基線（未連線即時浮標實測，請留意時效）
+              來源：J2000 天文潮汐調和分析 (M2/K1) + 臺灣海域氣候態餘流基線（未連線任何即時觀測 API）
             </div>
           </div>
           <div class="current-grid">
