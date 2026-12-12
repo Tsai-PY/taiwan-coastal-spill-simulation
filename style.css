@@ -1234,6 +1234,31 @@ body {
   50% { box-shadow: 0 0 24px rgba(249, 115, 22, 0.9); }
 }
 
+.btn-manual {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 13px;
+  background: linear-gradient(135deg, rgba(14, 165, 233, 0.22), rgba(56, 189, 248, 0.25));
+  border: 1px solid rgba(56, 189, 248, 0.55);
+  border-radius: var(--radius-full);
+  color: #bae6fd;
+  font-size: 0.82rem;
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+  transition: all var(--transition-fast);
+  white-space: nowrap;
+}
+
+.btn-manual:hover {
+  background: linear-gradient(135deg, rgba(14, 165, 233, 0.45), rgba(56, 189, 248, 0.48));
+  color: #ffffff;
+  border-color: #38bdf8;
+  box-shadow: 0 0 14px rgba(56, 189, 248, 0.5);
+  transform: translateY(-1px);
+}
+
 /* 浮動海污模擬控制面板 (優先啟動於左側欄位) */
 .spill-panel {
   position: absolute;
@@ -2713,7 +2738,8 @@ body {
     flex-shrink: 0;
   }
 
-  .btn-spill {
+  .btn-spill,
+  .btn-manual {
     padding: 5px 10px;
     font-size: 0.74rem;
     white-space: nowrap;

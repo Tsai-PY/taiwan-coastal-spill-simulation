@@ -21,6 +21,8 @@ namespace TaiwanPortsSpillSim
         private static readonly Dictionary<string, string> s_resourceMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {
             { "index.html", "app_index.html" },
+            { "manual.html", "app_manual.html" },
+            { "USER_MANUAL.md", "app_user_manual.md" },
             { "style.css", "app_style.css" },
             { "app.js", "app_app.js" },
             { "taiwan-geojson.js", "app_taiwan_geojson.js" },
@@ -335,6 +337,8 @@ namespace TaiwanPortsSpillSim
                     return "image/jpeg";
                 case ".svg":
                     return "image/svg+xml";
+                case ".md":
+                    return "text/markdown; charset=utf-8";
                 case ".ico":
                     return "image/x-icon";
                 default:
