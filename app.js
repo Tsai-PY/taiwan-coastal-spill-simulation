@@ -1,7 +1,7 @@
 /**
- * 台灣環島五大商港即時潮位系統 - 核心前端應用程式
+ * 台灣沿海船難海污擴散模擬系統 - 核心前端應用程式
  * 涵蓋港口：台北港、基隆港、花蓮港、高雄港、台中港
- * 功能：Leaflet 地圖整合、五港旁即時潮位浮動卡片、潮位動態推算、24H天文潮位曲線、五大商港環島巡航、近海船難海污擴散模擬
+ * 功能：Leaflet 地圖整合、商港地名標記、J2000 天文分潮推算、海流現況（推估）、近海船難海污擴散模擬（拉格朗日粒子追蹤 / 菲氏模型）
  * 資料參考：交通部中央氣象署 (CWA)
  */
 
@@ -92,7 +92,7 @@ class TaiwanTideApp {
 
     // 海流與潮汐資料來源與靜態基線版本 (誠實標示為靜態氣候態與天文調和分析，絕不以頁面開啟時間冒充即時觀測)
     this.currentDataMeta = {
-      source: "J2000 天文潮汐調和分析 (M2/K1) + 臺灣海域氣候態餘流基線",
+      source: "J2000 天文潮汐調和分析 (M2/K1) + 臺灣海域氣候態餘流基線（分潮遲角為示意值，尚未校正）",
       baselineVersion: "2026-09-26 (靜態基線)",
       isLiveApi: false
     };
@@ -275,82 +275,6 @@ class TaiwanTideApp {
     const day = days[this.now.getDay()];
 
     dateEl.textContent = `${year}/${month}/${date} (${day}) 臺灣標準時`;
-  }
-
-  /**
-   * 計算特定港口在當前時間點的即時推算潮位、漲退潮狀態與下次極值
-   */
-  calculateRealtimeTide(port, targetTime = this.now) {
-    const tides = port.tides;
-    if (!tides || tides.length === 0) {
-      return { level: 0, trendText: "平潮", trendIcon: "—", trendClass: "", nextTide: { type: "平潮", timeStr: "--:--" }, countdownStr: "--", progressRatio: 0 };
-    }
-
-    const parseTimeToMinutes = (timeStr) => {
-      const [h, m] = timeStr.split(":").map(Number);
-      return h * 60 + m;
-    };
-
-    const currentMinutes = targetTime.getHours() * 60 + targetTime.getMinutes() + targetTime.getSeconds() / 60;
-
-    // 建立 24 小時的潮位循環節點
-    const cycleNodes = tides.map((t) => ({
-      type: t.type,
-      timeStr: t.time,
-      minutes: parseTimeToMinutes(t.time),
-      level: t[this.currentDatum]
-    })).sort((a, b) => a.minutes - b.minutes);
-
-    const firstNode = cycleNodes[0];
-    const lastNode = cycleNodes[cycleNodes.length - 1];
-
-    const extendedNodes = [
-      { ...lastNode, minutes: lastNode.minutes - 1440 },
-      ...cycleNodes,
-      { ...firstNode, minutes: firstNode.minutes + 1440 }
-    ];
-
-    let prevNode = extendedNodes[0];
-    let nextNode = extendedNodes[1];
-
-    for (let i = 0; i < extendedNodes.length - 1; i++) {
-      if (currentMinutes >= extendedNodes[i].minutes && currentMinutes <= extendedNodes[i + 1].minutes) {
-        prevNode = extendedNodes[i];
-        nextNode = extendedNodes[i + 1];
-        break;
-      }
-    }
-
-    // 餘弦調和插值 (Astronomical Cosine Interpolation)
-    const duration = nextNode.minutes - prevNode.minutes;
-    const elapsed = currentMinutes - prevNode.minutes;
-    const progressRatio = Math.max(0, Math.min(1, elapsed / duration));
-
-    const avgLevel = (prevNode.level + nextNode.level) / 2;
-    const amp = (prevNode.level - nextNode.level) / 2;
-    const interpolatedLevel = avgLevel + amp * Math.cos(Math.PI * progressRatio);
-
-    const isRising = nextNode.level > prevNode.level;
-    const trendText = isRising ? "漲潮中" : "退潮中";
-    const trendIcon = isRising ? "▲ 🌊" : "▼";
-    const trendClass = isRising ? "trend-rising" : "trend-falling";
-
-    const minutesLeft = Math.round(nextNode.minutes - currentMinutes);
-    const hoursLeft = Math.floor(minutesLeft / 60);
-    const minsRemainder = minutesLeft % 60;
-    const countdownStr = hoursLeft > 0 ? `${hoursLeft}小時${minsRemainder}分` : `${minsRemainder}分鐘`;
-
-    return {
-      level: Math.round(interpolatedLevel),
-      trendText,
-      trendIcon,
-      trendClass,
-      isRising,
-      prevTide: prevNode,
-      nextTide: nextNode,
-      countdownStr,
-      progressRatio: Math.round(progressRatio * 100)
-    };
   }
 
   /* -------------------------------------------------------------
@@ -1201,7 +1125,8 @@ class TaiwanTideApp {
     const j2000Ms = Date.UTC(2000, 0, 1, 12, 0, 0);
     const hoursSinceJ2000 = ((dateObj || new Date()).getTime() - j2000Ms) / 3600000.0;
 
-    // 區域分潮遲角 (Greenwich epoch lag, deg)：依臺灣周邊海區潮波傳播特徵設定
+    // 區域分潮遲角 (Greenwich epoch lag, deg)
+    // ⚠ 示意值，尚未以 CWA / TPXO 實測調和常數校正；校正前不得視為真實相位
     const epochLag = {
       hualien:   { gM2: 195, gK1: 210 },
       keelung:   { gM2: 265, gK1: 235 },
@@ -1412,7 +1337,7 @@ class TaiwanTideApp {
     });
     threatenedZones.sort((a, b) => b.probPct - a.probPct);
 
-    // 預估擱淺量 P10~P90 區間：若有 7 組物理擾動系集結果則直接採用真實分位數，否則以保守下/上限標示
+    // 預估擱淺量 P10~P90 區間：若有 30 組物理擾動系集結果則直接採用其分位數，否則以保守下/上限標示
     let p10Tons = 0;
     let p90Tons = 0;
     if (lagResult && lagResult.ensembleP10 !== undefined) {
@@ -1949,23 +1874,23 @@ class TaiwanTideApp {
   }
 
   /**
-   * 執行 7 組物理擾動系集推演 (Ensemble Forecast) 取得真實 P10 與 P90 擱淺油量分位數
-   * 擾動項目：風速 ±20%、風向 ±15°、海流 ±15%、不同 PRNG 種子
+   * 執行 30 組物理擾動系集推演 (Ensemble Forecast)，取得擱淺油量 P10 / P50 / P90 分位數
+   * 擾動項目 (均勻分布隨機抽樣，主種子固定，結果可重現)：
+   *   風速 ×[0.7, 1.3]、風向 ±20°、海流餘流與潮流振幅 ×[0.8, 1.2]
+   * 第 0 組為未擾動基準 (control run)。
+   * 注意：樣本數有限 (n=30)，分位數為有限系集估計，非完整機率分布。
    */
-  runStrandingEnsemble(originLat, originLng, hours, volume, seaCurrent) {
-    const perturbations = [
-      { dWs: 1.00, dWd: 0,   cM: 1.00, sOff: 101 },
-      { dWs: 0.80, dWd: -15, cM: 0.85, sOff: 211 },
-      { dWs: 1.20, dWd: +15, cM: 1.15, sOff: 307 },
-      { dWs: 1.15, dWd: -12, cM: 0.90, sOff: 401 },
-      { dWs: 0.85, dWd: +12, cM: 1.10, sOff: 509 },
-      { dWs: 1.00, dWd: -15, cM: 1.15, sOff: 613 },
-      { dWs: 1.00, dWd: +15, cM: 0.85, sOff: 719 }
-    ];
+  runStrandingEnsemble(originLat, originLng, hours, volume, seaCurrent, nMembers = 30) {
+    const baseSeed = (Math.floor(Math.abs(originLat * 10000) * 17 + Math.abs(originLng * 10000) * 5 + volume * 7)) >>> 0;
+    const rng = this.mulberry32(baseSeed ^ 0x9e3779b9);
+    const uniform = (a, b) => a + (b - a) * rng();
 
-    const beachedTonsList = [];
-    for (let m = 0; m < perturbations.length; m++) {
-      const cfg = perturbations[m];
+    const members = [];
+    for (let m = 0; m < nMembers; m++) {
+      const isControl = m === 0;
+      const cfg = isControl
+        ? { dWs: 1, dWd: 0, cM: 1 }
+        : { dWs: uniform(0.7, 1.3), dWd: uniform(-20, 20), cM: uniform(0.8, 1.2) };
       const ws = Math.max(0, this.spillSim.windSpeed * cfg.dWs);
       const wd = ((this.spillSim.windDir + cfg.dWd) % 360 + 360) % 360;
       const res = this.runLagrangianParticleTracking(originLat, originLng, hours, volume, seaCurrent, {
@@ -1973,18 +1898,27 @@ class TaiwanTideApp {
         windSpeed: ws,
         windDir: wd,
         currMult: cfg.cM,
-        seed: (Math.floor(Math.abs(originLat * 10000)) + cfg.sOff * 97) >>> 0
+        seed: (baseSeed + (m + 1) * 7919) >>> 0
       });
       const bFrac = res.beachedParticles.length / res.N;
       const w = this.calculateOilWeathering(volume, hours, ws, this.spillSim.oilType, bFrac);
-      beachedTonsList.push(w.beachedTons);
+      members.push(w.beachedTons);
     }
 
-    beachedTonsList.sort((a, b) => a - b);
-    // 7 組排序後，index 0~1 線性內插為 P10，index 5~6 線性內插為 P90
-    const p10Tons = beachedTonsList[0] * 0.4 + beachedTonsList[1] * 0.6;
-    const p90Tons = beachedTonsList[5] * 0.4 + beachedTonsList[6] * 0.6;
-    return { p10Tons, p90Tons, members: beachedTonsList.length };
+    const sorted = [...members].sort((a, b) => a - b);
+    const quantile = (q) => {
+      const pos = (sorted.length - 1) * q;
+      const lo = Math.floor(pos);
+      const hi = Math.ceil(pos);
+      return sorted[lo] + (sorted[hi] - sorted[lo]) * (pos - lo);
+    };
+    return {
+      p10Tons: quantile(0.10),
+      p50Tons: quantile(0.50),
+      p90Tons: quantile(0.90),
+      members: sorted.length,
+      controlTons: members[0]
+    };
   }
 
   /**
@@ -2041,9 +1975,10 @@ class TaiwanTideApp {
 
     if (isLagrangian) {
       lagResult = this.runLagrangianParticleTracking(originLat, originLng, hours, volume, seaCurrent);
-      // 執行 7 組物理擾動系集推演取得真實 P10 / P90 擱淺分位數
+      // 執行 30 組物理擾動系集推演，取得擱淺量 P10 / P50 / P90 分位數
       const ens = this.runStrandingEnsemble(originLat, originLng, hours, volume, seaCurrent);
       lagResult.ensembleP10 = ens.p10Tons;
+      lagResult.ensembleP50 = ens.p50Tons;
       lagResult.ensembleP90 = ens.p90Tons;
 
       centerLat = lagResult.centerLat;
@@ -2066,7 +2001,7 @@ class TaiwanTideApp {
 
       const metaRowEl = document.getElementById("lagrangian-meta-row");
       if (metaRowEl) {
-        metaRowEl.textContent = `N=${lagResult.N} ｜ Seed:#${lagResult.seed} ｜ 7組系集 ｜ ${this.spillSim.windSeasonLabel}`;
+        metaRowEl.textContent = `N=${lagResult.N} ｜ Seed:#${lagResult.seed} ｜ 30組系集 ｜ ${this.spillSim.windSeasonLabel}`;
       }
 
       if (isBeached) {
@@ -2389,7 +2324,7 @@ class TaiwanTideApp {
     dirMarker.bindTooltip(
       isLagrangian
         ? `🧭 拉格式質心位置 (T+${hours}h) ｜ 合成漂移：${displayAngle}° / ${displaySpeed} 節`
-        : `🧭 預估擴散主方向：${driftAngle}° (${seaCurrent.compassText}) ｜ 實時海流：${driftSpeed} 節`,
+        : `🧭 預估擴散主方向：${driftAngle}° (${seaCurrent.compassText}) ｜ 推估海流：${driftSpeed} 節`,
       {
         sticky: true,
         direction: "top",
