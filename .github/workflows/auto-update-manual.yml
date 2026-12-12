@@ -1,4 +1,4 @@
-name: Auto-Update User Manual
+name: Auto-Update User Manual (PDF)
 
 on:
   push:
@@ -27,17 +27,22 @@ jobs:
         with:
           node-version: '20'
 
-      - name: Regenerate USER_MANUAL.md and manual.html
+      - name: Install Traditional Chinese font for PDF rendering
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends fonts-noto-cjk
+
+      - name: Regenerate USER_MANUAL.pdf
         run: node build-manual.js
 
-      - name: Commit and push updated manual if changed
+      - name: Commit and push updated PDF manual if changed
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add USER_MANUAL.md manual.html
+          git add USER_MANUAL.pdf
           if ! git diff --cached --quiet; then
-            git commit -m "docs(auto): sync USER_MANUAL.md and manual.html with latest system update [skip ci]"
+            git commit -m "docs(auto): sync USER_MANUAL.pdf with latest system update [skip ci]"
             git push
           else
-            echo "Manual is already up to date."
+            echo "USER_MANUAL.pdf is already up to date."
           fi
