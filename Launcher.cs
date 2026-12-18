@@ -21,6 +21,8 @@ namespace TaiwanPortsSpillSim
         private static readonly Dictionary<string, string> s_resourceMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {
             { "index.html", "app_index.html" },
+            { "manifest.webmanifest", "app_manifest.webmanifest" },
+            { "sw.js", "app_sw.js" },
             { "USER_MANUAL.pdf", "app_user_manual.pdf" },
             { "style.css", "app_style.css" },
             { "app.js", "app_app.js" },
@@ -29,6 +31,10 @@ namespace TaiwanPortsSpillSim
             { "tide-data.js", "app_tide_data.js" },
             { "lib/leaflet.css", "app_lib_leaflet.css" },
             { "lib/leaflet.js", "app_lib_leaflet.js" },
+            { "icons/apple-touch-icon-180.png", "app_icon_180.png" },
+            { "icons/icon-192.png", "app_icon_192.png" },
+            { "icons/icon-512.png", "app_icon_512.png" },
+            { "icons/icon-maskable-512.png", "app_icon_maskable_512.png" },
             { "app.ico", "app_app.ico" },
             { "favicon.ico", "app_app.ico" }
         };
@@ -338,6 +344,8 @@ namespace TaiwanPortsSpillSim
                     return "image/svg+xml";
                 case ".pdf":
                     return "application/pdf";
+                case ".webmanifest":
+                    return "application/manifest+json; charset=utf-8";
                 case ".ico":
                     return "image/x-icon";
                 default:

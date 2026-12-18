@@ -36,6 +36,12 @@
   box-sizing: border-box;
 }
 
+html,
+body {
+  overscroll-behavior: none;
+  -webkit-text-size-adjust: 100%;
+}
+
 body {
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans TC", "Helvetica Neue", Arial, sans-serif;
   background-color: var(--bg-primary);
@@ -52,7 +58,8 @@ body {
    Header Navigation Bar
    ========================================================================== */
 .app-header {
-  height: 64px;
+  min-height: calc(64px + env(safe-area-inset-top, 0px));
+  height: auto;
   background: rgba(10, 17, 36, 0.92);
   backdrop-filter: var(--glass-blur);
   -webkit-backdrop-filter: var(--glass-blur);
@@ -60,7 +67,7 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 20px;
+  padding: env(safe-area-inset-top, 0px) max(20px, env(safe-area-inset-right, 0px)) 0 max(20px, env(safe-area-inset-left, 0px));
   z-index: 1000;
   position: relative;
   box-shadow: 0 4px 20px rgba(0, 0, 0, 0.5);
@@ -232,10 +239,12 @@ body {
    ========================================================================== */
 .app-main {
   flex: 1;
+  min-height: 0;
   position: relative;
   display: flex;
   width: 100%;
   height: calc(100vh - 64px);
+  height: calc(100dvh - 64px - env(safe-area-inset-top, 0px));
   overflow: hidden;
 }
 
@@ -2664,8 +2673,8 @@ body {
   /* 頂部海事導航列：在手機上精準呈現雙排架構 (第一排標題與圖示，第二排橫向滑動操作藥丸) */
   .app-header {
     height: auto;
-    min-height: 70px;
-    padding: 6px 12px 6px 12px;
+    min-height: calc(70px + env(safe-area-inset-top, 0px));
+    padding: calc(6px + env(safe-area-inset-top, 0px)) max(12px, env(safe-area-inset-right, 0px)) 6px max(12px, env(safe-area-inset-left, 0px));
     display: flex;
     flex-direction: column;
     align-items: stretch;
@@ -3053,5 +3062,89 @@ body {
 
   .bottom-ports-bar {
     display: none;
+  }
+
+  /* iPhone Home Indicator 安全區域適配 */
+  .spill-panel {
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+    padding-left: env(safe-area-inset-left, 0px);
+    padding-right: env(safe-area-inset-right, 0px);
+  }
+
+  .leaflet-bottom.leaflet-right {
+    bottom: calc(64px + env(safe-area-inset-bottom, 0px)) !important;
+    right: max(10px, env(safe-area-inset-right, 0px)) !important;
+  }
+}
+
+/* ==========================================================================
+   iOS / iPadOS 原生風格 PWA 專屬體驗優化
+   ========================================================================== */
+.pwa-offline-banner {
+  background: linear-gradient(90deg, #92400e, #b45309);
+  color: #fef3c7;
+  font-size: 0.78rem;
+  font-weight: 600;
+  text-align: center;
+  padding: calc(6px + env(safe-area-inset-top, 0px)) max(12px, env(safe-area-inset-right, 0px)) 6px max(12px, env(safe-area-inset-left, 0px));
+  border-bottom: 1px solid rgba(251, 191, 36, 0.45);
+  z-index: 1200;
+}
+
+.pwa-offline-banner[hidden] {
+  display: none !important;
+}
+
+/* 停用按鈕與導覽元件不必要的文字選取與點擊灰框高亮 */
+button,
+.btn-spill,
+.btn-manual,
+.ctrl-btn,
+.spill-panel-header,
+.spill-section-label,
+.spill-custom-pin-card,
+.spill-vol-btn,
+.spill-oil-btn,
+.spill-model-btn,
+.spill-action-btn {
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+
+/* iPad 橫向與直向大螢幕適配（保留側邊欄與安全區域邊距） */
+@media (min-width: 769px) and (max-width: 1366px) {
+  .spill-panel {
+    left: max(14px, env(safe-area-inset-left, 0px));
+    max-height: calc(100dvh - 88px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+  }
+
+  .spill-floating-info {
+    right: max(14px, env(safe-area-inset-right, 0px));
+    bottom: max(14px, env(safe-area-inset-bottom, 0px));
+  }
+}
+
+/* iPhone & iPad 觸控裝置：表單字體 >= 16px 防止 iOS 自動放大，並確保 >= 44px 觸控目標 */
+@media (pointer: coarse), (max-width: 1024px) {
+  input,
+  textarea,
+  select {
+    font-size: 16px !important;
+  }
+
+  .btn-spill,
+  .btn-manual,
+  .header-center-controls .ctrl-btn,
+  .spill-action-btn,
+  .spill-btn-minimize,
+  .spill-btn-close {
+    min-height: 44px;
+  }
+
+  .spill-btn-minimize,
+  .spill-btn-close {
+    min-width: 44px;
   }
 }

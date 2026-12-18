@@ -2,8 +2,17 @@
 <html lang="zh-Hant-TW">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>台灣沿海船難海污模擬系統 ｜ 海流現況與擴散推演</title>
+
+  <!-- PWA Web App Manifest & iOS / iPadOS Safari 原生主畫面設定 -->
+  <link rel="manifest" href="manifest.webmanifest">
+  <meta name="theme-color" content="#0f172a">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="海污模擬">
+  <link rel="apple-touch-icon" sizes="180x180" href="icons/apple-touch-icon-180.png">
   
   <!-- Leaflet CSS (Local offline bundle with CDN fallback) -->
   <link rel="stylesheet" href="lib/leaflet.css">
@@ -15,6 +24,11 @@
   <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🌊</text></svg>">
 </head>
 <body>
+
+  <!-- 離線狀態提示條 (PWA Offline Indicator) -->
+  <div class="pwa-offline-banner" id="pwa-offline-banner" role="status" aria-live="polite" hidden>
+    <span>📡 目前處於離線模式：海污物理推演與海岸線計算仍可正常操作，線上底圖圖磚待恢復連線後更新。</span>
+  </div>
 
   <!-- ==========================================================================
        頂部海事導航列 (Header Navigation)
@@ -412,20 +426,48 @@
   <script src="tide-data.js"></script>
   <script src="app.js"></script>
 
-  <!-- Desktop App Heartbeat & Lifecycle -->
+  <!-- PWA Service Worker 註冊、離線狀態偵測與桌面版生命週期 -->
   <script>
     (function() {
-      setInterval(function() {
-        try { fetch('/api/heartbeat').catch(function() {}); } catch (e) {}
-      }, 2000);
+      // 偵測是否以 iOS / iPadOS 主畫面獨立 App 模式啟動
+      var isStandalone = (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches)
+        || window.navigator.standalone === true;
+      if (isStandalone) {
+        document.documentElement.classList.add('pwa-standalone');
+        document.body.classList.add('pwa-standalone');
+      }
 
-      window.addEventListener('beforeunload', function() {
-        try {
-          if (navigator.sendBeacon) {
-            navigator.sendBeacon('/api/exit');
-          }
-        } catch (e) {}
-      });
+      // 離線狀態橫幅切換
+      var offlineBanner = document.getElementById('pwa-offline-banner');
+      function syncOnlineState() {
+        if (!offlineBanner) return;
+        offlineBanner.hidden = navigator.onLine !== false;
+      }
+      window.addEventListener('online', syncOnlineState);
+      window.addEventListener('offline', syncOnlineState);
+      syncOnlineState();
+
+      // 註冊 Service Worker（HTTPS 或 localhost 環境）
+      if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
+        window.addEventListener('load', function() {
+          navigator.serviceWorker.register('./sw.js').catch(function() {});
+        });
+      }
+
+      // 僅於本機單機版執行檔 (localhost/127.0.0.1) 啟動心跳檢測，避免行動端耗電與多餘請求
+      if (location.hostname === '127.0.0.1' || location.hostname === 'localhost') {
+        setInterval(function() {
+          try { fetch('/api/heartbeat').catch(function() {}); } catch (e) {}
+        }, 2000);
+
+        window.addEventListener('beforeunload', function() {
+          try {
+            if (navigator.sendBeacon) {
+              navigator.sendBeacon('/api/exit');
+            }
+          } catch (e) {}
+        });
+      }
     })();
   </script>
 </body>
