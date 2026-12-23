@@ -46,18 +46,23 @@
 
     <!-- 中間操作區：臺灣周邊海域海流情境快速定位與模擬面板開關 -->
     <div class="header-center-controls">
-      <!-- 臺灣周邊海域海流快速定位 -->
-      <div class="sea-area-btn-group" title="快速切換臺灣周邊海域海流推演視角">
-        <button class="ctrl-btn active" data-sea="all">全臺海域海流</button>
-        <button class="ctrl-btn" data-sea="north">北部海峽 (基隆/富貴角外海)</button>
-        <button class="ctrl-btn" data-sea="strait">臺灣海峽中段 (彰雲外海)</button>
-        <button class="ctrl-btn" data-sea="south">西南海域 (高雄外海)</button>
-        <button class="ctrl-btn" data-sea="east">東部外海 (黑潮主流)</button>
+      <!-- 臺灣周邊海域純視角快速定位 (U-2: 僅移動地圖視角，不改動目前事故座標與參數) -->
+      <div class="sea-area-btn-group" title="純移動地圖視角，不改變目前沉船座標與參數">
+        <button class="ctrl-btn active" data-sea="all" title="純視角：檢視全臺海域（不改變事故參數）">全臺視角</button>
+        <button class="ctrl-btn" data-sea="north" title="純視角：移動至北部海峽（不改變事故參數）">北部視角</button>
+        <button class="ctrl-btn" data-sea="strait" title="純視角：移動至臺灣海峽中段（不改變事故參數）">海峽視角</button>
+        <button class="ctrl-btn" data-sea="south" title="純視角：移動至西南海域（不改變事故參數）">西南視角</button>
+        <button class="ctrl-btn" data-sea="east" title="純視角：移動至東部外海黑潮區（不改變事故參數）">黑潮視角</button>
       </div>
 
       <!-- 船難海污擴散模擬開關按鈕 -->
       <button class="btn-spill active" id="btn-spill-toggle" title="開啟/收合近海船難原油外洩污染擴散推演面板">
         <span>🛢️ 海污推演面板</span>
+      </button>
+
+      <!-- 方法、限制與孿生實驗驗證按鈕 (U-5 / S-7) -->
+      <button class="btn-manual" id="btn-methods-modal" type="button" title="檢視模型公式出處、資料來源限制與孿生實驗 (OSSE) 驗證報告">
+        <span>📘 方法與驗證</span>
       </button>
 
       <!-- 系統使用手冊下載按鈕 (僅提供 PDF 格式下載，隨系統更新自動同步) -->
@@ -129,108 +134,192 @@
               </div>
             </button>
 
-            <!-- 新增：經緯度精確座標手動輸入列 -->
+            <!-- 新增：經緯度精確座標原子輸入列 (U-1: 按套用後才生效，絕不靜默改寫) -->
             <div class="spill-coords-input-group">
-              <div class="coords-group-title">📍 輸入當前沉沒座標</div>
+              <div class="coords-group-header">
+                <span class="coords-group-title">📍 輸入當前沉沒座標</span>
+                <button type="button" class="btn-apply-coords" id="btn-apply-coords" title="驗證座標並套用至模擬（輸入中不會自動改寫）">套用座標</button>
+              </div>
               <div class="coords-input-item">
                 <label for="input-spill-lat">🌐 緯度 (Lat °N)</label>
-                <input type="number" id="input-spill-lat" step="0.0001" min="18.0" max="29.0" placeholder="例: 25.2000" value="25.2000" title="輸入事故海域北緯 (18.0°N ~ 29.0°N)">
+                <input type="number" id="input-spill-lat" step="0.0001" min="18.0" max="28.0" placeholder="例: 25.2000" value="25.2000" title="輸入事故海域北緯 (18.0°N ~ 28.0°N)，完成後請按「套用座標」">
               </div>
               <div class="coords-input-item">
                 <label for="input-spill-lng">🌐 經度 (Lng °E)</label>
-                <input type="number" id="input-spill-lng" step="0.0001" min="115.0" max="126.0" placeholder="例: 121.3200" value="121.3200" title="輸入事故海域東經 (115.0°E ~ 126.0°E)">
+                <input type="number" id="input-spill-lng" step="0.0001" min="116.0" max="126.0" placeholder="例: 121.3200" value="121.3200" title="輸入事故海域東經 (116.0°E ~ 126.0°E)，完成後請按「套用座標」">
+              </div>
+              <!-- U-1 陸地座標警告框（未確認前絕不吸附或計算） -->
+              <div class="coords-land-warning" id="coords-land-warning" role="alert" hidden>
+                <div class="land-warn-text" id="land-warn-text">⚠️ 輸入座標位於陸地，確認前不會進行模擬。</div>
+                <div class="land-warn-actions">
+                  <button type="button" class="btn-snap-confirm" id="btn-confirm-snap">吸附至最近海面</button>
+                  <button type="button" class="btn-snap-cancel" id="btn-cancel-snap">取消</button>
+                </div>
+              </div>
+              <!-- U-2 載入範例預設情境（切換前確認提示） -->
+              <div class="preset-loader-row">
+                <select id="select-scenario-preset" aria-label="載入預設事故情境">
+                  <option value="">-- 載入預設事故情境 --</option>
+                  <option value="north_default">預設：北部外海 HFO 300t (6h)</option>
+                  <option value="kaohsiung_mdo">範例：高雄外海柴油 1,000t (72h)</option>
+                  <option value="taichung_crude">範例：海峽中段中質原油 500t (24h)</option>
+                  <option value="hualien_kuroshio">範例：花蓮黑潮重油 800t (24h)</option>
+                </select>
+                <button type="button" class="btn-load-preset" id="btn-load-preset">載入情境</button>
               </div>
             </div>
           </div>
+          <!-- U-1 參數超界錯誤阻擋訊息 -->
+          <div class="spill-validation-error" id="spill-validation-error" role="alert" hidden></div>
         </div>
 
-        <!-- 1.5 擴散物理模型選擇 (菲式 / 拉格式) -->
+        <!-- 1.5 擴散物理模型選擇 (菲式 / 拉格式) 與時變強迫參數 (S-2 / S-5) -->
         <div class="spill-section spill-model-section">
           <div class="spill-section-label spill-model-label">
-            <span>🧪 擴散物理模型</span>
-            <span class="model-ref-tag" id="model-ref-tag">OpenDrift / GNOME</span>
+            <span>🧪 擴散物理模型與強迫場</span>
+            <span class="model-ref-tag" id="model-ref-tag">RK4 格點＋50組系集</span>
           </div>
           <div class="spill-model-grid">
-            <button class="spill-model-btn" data-model="fay" title="菲氏擴散模型 (Fay's Spreading Law)：描述初期重力-慣性油膜擴展，適合數小時內初期估算">
-              <span class="model-name">菲式模型</span>
-              <span class="model-sub">初期重力-慣性擴展</span>
+            <button class="spill-model-btn" data-model="fay" title="菲氏擴散模型 (Fay 1971)：僅估計初期(0-6h)重力-慣性/黏滯擴展面積與背景海流平流，不含風漂移、科氏力與系集">
+              <span class="model-name">菲式模型 (Fay)</span>
+              <span class="model-sub">初期擴展面積估算(0-6h)</span>
             </button>
-            <button class="spill-model-btn active" data-model="lagrangian" title="拉格朗日粒子追蹤 (Lagrangian Particle Tracking)：整合海流、3%風漂移、潮汐、Stokes波浪漂流與科氏力右偏">
+            <button class="spill-model-btn active" data-model="lagrangian" title="拉格朗日粒子追蹤 (RK4)：空間海流格點雙線性內插 + Ekman(1.8%,+18°) + Stokes(1.2%) + M2/S2/K1/O1 潮流">
               <span class="model-name">拉格式粒子追蹤</span>
-              <span class="model-sub">海流+3%風+潮+科氏力</span>
+              <span class="model-sub">RK4海流+3%風+四分潮</span>
             </button>
           </div>
-          <!-- 拉格式專屬風場與水下釋放深度參數列 -->
+          <div class="model-diff-note" id="model-diff-note">
+            拉格朗日模式：追蹤 1,000 粒子 + 50 組系集（風向±15°、風速±30%、流速±20%、Kh 對數常態）。
+          </div>
+          <!-- 事故日期時刻、風場序列與固定 Seed (S-2 / S-5) -->
           <div class="lagrangian-wind-bar" id="lagrangian-wind-bar">
-            <div class="wind-input-item">
-              <label for="input-wind-speed">💨 風速m/s</label>
-              <input type="number" id="input-wind-speed" min="0" max="35" step="1" value="9" title="海面 10m 風速 (總風浪漂移 3.0% = Ekman 1.8% 右偏 +18° + Stokes 1.2% 順風向)">
+            <div class="wind-input-item span-2">
+              <label for="input-incident-datetime">🕒 事故日期時刻 (影響潮汐相位與月海流)</label>
+              <input type="datetime-local" id="input-incident-datetime" value="2026-12-23T08:00">
             </div>
             <div class="wind-input-item">
-              <label for="input-wind-dir">🧭 風吹向°</label>
-              <input type="number" id="input-wind-dir" min="0" max="359" step="5" value="215" title="風吹往方向方位角 (依當月臺灣季風氣候態自動預帶，可手動調整)">
+              <label for="input-sim-seed">🎲 Seed (固定可重現)</label>
+              <input type="number" id="input-sim-seed" step="1" value="20261223" title="固定隨機種子，相同 Seed 與參數可 100% 重現結果">
             </div>
             <div class="wind-input-item">
-              <label for="input-release-depth">⚓ 水深m</label>
-              <input type="number" id="input-release-depth" min="0" max="200" step="5" value="30" title="沉船油艙水下釋放深度 (m)；0m=海面洩漏，>0m=水下釋放並計算油滴粒徑浮升時間">
+              <label for="input-wind-speed">💨 風速(0-40 m/s)</label>
+              <input type="number" id="input-wind-speed" min="0" max="40" step="0.5" value="9">
+            </div>
+            <div class="wind-input-item">
+              <label for="input-wind-dir">🧭 風吹向(0-360°)</label>
+              <input type="number" id="input-wind-dir" min="0" max="360" step="5" value="215">
+            </div>
+            <div class="wind-input-item">
+              <label for="input-release-depth">⚓ 水深(0-500 m)</label>
+              <input type="number" id="input-release-depth" min="0" max="500" step="5" value="30">
+            </div>
+            <div class="wind-input-item span-3">
+              <label for="select-wind-profile">🌬️ 風場時間序列 (S-2)</label>
+              <select id="select-wind-profile">
+                <option value="constant">氣候態常數風（依輸入風速/風向）</option>
+                <option value="front">合成鋒面通過 (synthetic，18h 後轉偏北強風)</option>
+                <option value="typhoon">合成颱風接近 (synthetic，30h 峰值且風向旋轉)</option>
+              </select>
             </div>
             <div class="lagrangian-meta-row" id="lagrangian-meta-row">
-              N=1,000 ｜ Seed: #-- ｜ 30組系集 P10-P90
+              N=1,000 ｜ Seed: 20261223 ｜ 50組一致化系集 P10-P90
             </div>
           </div>
         </div>
 
-        <!-- 2. 油料外洩規模與油種 -->
+        <!-- 2. 油料外洩規模、釋放型態、6 種油品與海況環境參數 (S-3) -->
         <div class="spill-section spill-volume-section">
           <div class="spill-section-label spill-volume-label">
-            <span>⚠️ 油料外洩規模與油種 (HFO / 原油 / 柴油)</span>
+            <span>⚠️ 源項設定：洩漏量、油品 (6種) 與海況</span>
           </div>
           <div class="spill-volume-grid">
             <button class="spill-vol-btn" data-volume="50">
               <span class="vol-label">小型外洩</span>
-              <span class="vol-val">50 噸 (~350桶)</span>
+              <span class="vol-val">50 噸</span>
             </button>
             <button class="spill-vol-btn active" data-volume="300">
               <span class="vol-label">中型外洩</span>
-              <span class="vol-val">300 噸 (~2,100桶)</span>
+              <span class="vol-val">300 噸</span>
             </button>
             <button class="spill-vol-btn" data-volume="1000">
               <span class="vol-label">重度海難</span>
-              <span class="vol-val">1,000 噸 (~7,000桶)</span>
+              <span class="vol-val">1,000 噸</span>
             </button>
           </div>
-          <div class="spill-oiltype-grid">
-            <button class="spill-oiltype-btn active" data-oiltype="hfo" title="船用重燃油 (HFO / IFO-380)：密度 0.96 t/m³、API 15°、24°C 黏度 1,800 cP，蒸發慢、極易乳化 (最高 3.6 倍膨脹)">
-              🛢️ 船用重油
-            </button>
-            <button class="spill-oiltype-btn" data-oiltype="crude" title="中質原油 (API 30°)：密度 0.875 t/m³、24°C 黏度 25 cP，中等揮發 (~35%) 與中高度乳化 (最高 2.5 倍膨脹)">
-              ⚫ 中質原油
-            </button>
-            <button class="spill-oiltype-btn" data-oiltype="diesel" title="船用柴油 (MDO)：密度 0.85 t/m³、API 35°、24°C 黏度 5 cP，蒸發極快 (~65%)、乳化程度低">
-              ⛽ 船用柴油
-            </button>
+          <div class="source-params-grid">
+            <div class="wind-input-item">
+              <label for="input-spill-volume">🛢️ 總洩漏量(1-50000 噸)</label>
+              <input type="number" id="input-spill-volume" min="1" max="50000" step="10" value="300">
+            </div>
+            <div class="wind-input-item">
+              <label for="select-release-mode">⏱️ 釋放型態</label>
+              <select id="select-release-mode">
+                <option value="instant">瞬時洩漏</option>
+                <option value="linear">線性持續釋放</option>
+                <option value="exponential">指數衰減釋放</option>
+              </select>
+            </div>
+            <div class="wind-input-item" id="wrap-release-duration" hidden>
+              <label for="input-release-duration">⏳ 持續時間(1-72 h)</label>
+              <input type="number" id="input-release-duration" min="1" max="72" step="1" value="25">
+            </div>
+            <div class="wind-input-item span-2">
+              <label for="select-oil-type">🧪 油品物性 (NOAA ADIOS 參考)</label>
+              <select id="select-oil-type">
+                <option value="hfo">🛢️ 船用重燃油 (HFO / IFO 380, API 15°)</option>
+                <option value="heavy_crude">⚫ 重質原油 (Maya Heavy, API 22°)</option>
+                <option value="crude">⚫ 中質原油 (Arabian Medium, API 30°)</option>
+                <option value="light_crude">🟡 輕質原油 (Bonny Light, API 35.4°)</option>
+                <option value="diesel">⛽ 船用柴油 (MDO / MGO, API 36°)</option>
+                <option value="condensate">💧 凝結油 / 極輕質油 (API 52°)</option>
+              </select>
+            </div>
+            <div class="wind-input-item">
+              <label for="input-water-temp">🌡️ 海溫(0-35°C)</label>
+              <input type="number" id="input-water-temp" min="0" max="35" step="0.5" value="21.8">
+            </div>
+            <div class="wind-input-item">
+              <label for="input-wave-height">🌊 波高(0-12 m)</label>
+              <input type="number" id="input-wave-height" min="0" max="12" step="0.2" value="1.4">
+            </div>
           </div>
+          <div class="env-assumption-note">鹽度固定假設：34.5 PSU ｜ 海溫預設採臺灣月平均氣候態 (Copernicus SST 參考)</div>
         </div>
 
         <!-- 3. 時間軸推移控制 (0 ~ 72 小時) 與播放器 -->
         <div class="spill-section">
           <div class="spill-timeline-header">
             <div class="spill-section-label">
-              <span>⏱️ 事故經過時間推演：<strong id="spill-hours-display" class="highlight-hours">6 小時</strong></span>
+              <span>⏱️ 經過時間：<strong id="spill-hours-display" class="highlight-hours">6 小時</strong></span>
             </div>
             <div class="spill-timeline-actions">
               <button class="spill-action-btn" id="btn-spill-play" title="自動播放時間推移動畫">▶ 播放擴散</button>
-              <button class="spill-action-btn" id="btn-spill-reset" title="重置回事故初期">↺ 重置</button>
+              <button class="spill-action-btn" id="btn-spill-reset" title="還原全部參數至預設情境">↺ 全部重置</button>
             </div>
           </div>
+          <div class="sim-actual-time-row" id="sim-actual-time-row">模擬時刻：2026-12-23 14:00 (UTC+8)</div>
           <div class="spill-slider-wrap">
             <input type="range" id="spill-hours-slider" min="1" max="72" value="6" step="1">
           </div>
+          <!-- U-2 分享與匯出 + U-3 獨立圖層開關 -->
+          <div class="share-export-bar">
+            <button type="button" class="mini-tool-btn" id="btn-copy-share-url" title="將所有參數與 Seed 編碼為分享網址並複製">🔗 複製分享連結</button>
+            <button type="button" class="mini-tool-btn" id="btn-export-geojson" title="匯出油膜軌跡與粒子為 GeoJSON">⬇ GeoJSON</button>
+            <button type="button" class="mini-tool-btn" id="btn-export-csv" title="匯出逐時質量平衡與漂移數據為 CSV">⬇ CSV</button>
+          </div>
+          <div class="layer-toggle-bar" aria-label="地圖圖層個別開關">
+            <label><input type="checkbox" id="toggle-layer-currents" checked> 海流箭頭</label>
+            <label><input type="checkbox" id="toggle-layer-particles" checked> 粒子雲</label>
+            <label><input type="checkbox" id="toggle-layer-prob" checked> 機率帶</label>
+            <label><input type="checkbox" id="toggle-layer-esi" checked> ESI岸段</label>
+            <label><input type="checkbox" id="toggle-layer-ports" checked> 港口</label>
+          </div>
         </div>
 
-        <!-- 4. 即時污染範圍數據指標 (Bonn Agreement 國際油膜分級・質量守恆反推面積) -->
-        <div class="bonn-ref-note" title="依據 Bonn Agreement Oil Appearance Code (BAOAC)：光澤 0.04~0.3µm、彩虹 0.3~5µm、金屬光澤 5~50µm、不連續真油 50~200µm、連續真油 >200µm；各區面積由殘存乳化油體積嚴格反推">
-          📏 Bonn Agreement 分級 ｜ 面積由質量守恆反推
+        <!-- 4. 即時污染範圍數據指標 (Bonn Agreement BAOAC 厚度區間估算) -->
+        <div class="bonn-ref-note" title="依據 Bonn Agreement Oil Appearance Code (BAOAC) 厚度區間推估面積範圍，不含單一確定反推宣稱">
+          📏 Bonn Agreement (BAOAC) 厚度區間面積推估
         </div>
         <div class="spill-metrics-container">
           <div class="spill-metric-card alert-red" title="Bonn Agreement Code 5：連續真油 (>200 µm)">
@@ -251,52 +340,58 @@
             <div class="metric-sub">50~200µm (C4)</div>
           </div>
 
-          <div class="spill-metric-card alert-yellow" title="Bonn Agreement Code 1~3：光澤 0.04~0.3µm / 彩虹 0.3~5µm / 金屬光澤 5~50µm">
+          <div class="spill-metric-card alert-yellow" title="Bonn Agreement Code 1~3：光澤 / 彩虹 / 金屬光澤 (0.04~50 µm)">
             <div class="metric-top">
               <span class="metric-dot yellow-pulse"></span>
               <span class="metric-label">光澤/彩虹</span>
             </div>
             <div class="metric-value" id="metric-total-area">-- km²</div>
-            <div class="metric-sub">0.04~50µm・<strong id="metric-drift-radius">-- nm</strong></div>
+            <div class="metric-sub">0.04~50µm・<strong id="metric-drift-radius">等效直徑 -- km</strong></div>
           </div>
         </div>
 
-        <!-- 5. 當前海面海流現況與預估擴散方向 (含 M2/K1 潮汐分量與資料來源標註) -->
+        <!-- 5. 空間海流格點場、四分潮與各分量位移貢獻核對 (S-1 / S-2) -->
         <div class="spill-status-box current-condition-box">
           <div class="current-box-header">
-            <span class="current-box-title">🌊 海流與潮汐分量推估 (M2 + K1)</span>
-            <span class="current-live-badge" id="spill-current-system">黑潮主流系統</span>
+            <span class="current-box-title">🌊 空間海流場與位移分量核對</span>
+            <span class="current-live-badge" id="spill-current-system">合成格點 0.15°</span>
           </div>
-          <!-- 資料來源、靜態基線版本與離線推估警示 -->
           <div class="current-source-banner" id="current-source-banner">
             <div class="source-warn-row">
-              <span class="source-warn-badge" id="current-freshness-badge">⚠️ 離線天文調和推估 (非即時)</span>
-              <span class="source-time" id="current-data-timestamp">基線：2026-09-26</span>
+              <span class="source-warn-badge" id="current-freshness-badge">⚠️ 模擬格點場 (synthetic・非即時觀測)</span>
+              <span class="source-time" id="current-data-timestamp">解析度：0.15° (~16 km)</span>
             </div>
             <div class="source-desc" id="current-source-desc">
-              來源：J2000 天文潮汐調和分析 (M2/K1) + 臺灣海域氣候態餘流基線（未連線任何即時觀測 API）
+              來源：氣候態合成空間格點場 (synthetic) + J2000 四分潮 (M2/S2/K1/O1)
             </div>
           </div>
           <div class="current-grid">
             <div class="current-stat-item">
-              <span class="c-stat-lbl">合成瞬時流向</span>
-              <span class="c-stat-val text-cyan" id="spill-current-bearing">032° (北北東)</span>
+              <span class="c-stat-lbl">當地海流流向</span>
+              <span class="c-stat-val text-cyan" id="spill-current-bearing">--</span>
             </div>
             <div class="current-stat-item">
-              <span class="c-stat-lbl">合成瞬時流速</span>
-              <span class="c-stat-val text-cyan" id="spill-current-speed">1.8 節 (~0.9 m/s)</span>
+              <span class="c-stat-lbl">當地海流流速</span>
+              <span class="c-stat-val text-cyan" id="spill-current-speed">--</span>
             </div>
             <div class="current-stat-item">
-              <span class="c-stat-lbl">預估擴散主方向</span>
-              <span class="c-stat-val text-warning" id="spill-dispersion-heading">朝北北東外海</span>
+              <span class="c-stat-lbl">淨漂移總位移</span>
+              <span class="c-stat-val text-warning" id="spill-dispersion-heading">--</span>
             </div>
             <div class="current-stat-item">
-              <span class="c-stat-lbl">守恆反推總面積</span>
+              <span class="c-stat-lbl">油膜估算總面積</span>
               <span class="c-stat-val text-orange" id="spill-total-area-box">-- km²</span>
             </div>
           </div>
+          <!-- S-1 各分量位移貢獻表 (向量和誤差 < 1%) -->
+          <div class="component-contrib-box" id="component-contrib-box">
+            <div class="contrib-title">📐 漂移中心各分量位移貢獻（向量合計＝淨位移）</div>
+            <div class="contrib-grid" id="component-contrib-grid">
+              <span>海流：--</span><span>Ekman：--</span><span>Stokes：--</span><span>潮汐：--</span>
+            </div>
+          </div>
           <div class="current-detail-row">
-            <span class="drift-lbl">潮汐分量 (M2/K1)：</span>
+            <span class="drift-lbl">四分潮 (M2/S2/K1/O1)：</span>
             <span class="drift-val text-cyan" id="spill-tidal-constituents">計算中...</span>
           </div>
           <div class="current-detail-row">
@@ -306,58 +401,70 @@
           <div class="spill-drift-row">
             <div class="drift-item">
               <span class="drift-lbl">預估漂移中心：</span>
-              <span class="drift-val text-cyan" id="spill-drift-center-coords">25.2150°N, 121.3420°E</span>
+              <span class="drift-val text-cyan" id="spill-drift-center-coords">--</span>
             </div>
             <div class="drift-item">
-              <span class="drift-lbl">岸際接觸推估：</span>
-              <span class="drift-val text-warning" id="spill-beaching-eta">推算中...</span>
+              <span class="drift-lbl">抵岸時刻推估：</span>
+              <span class="drift-val text-warning" id="spill-beaching-eta">--</span>
             </div>
           </div>
         </div>
 
-        <!-- 5.2 油污風化過程與質量平衡監測 (Weathering: 蒸發/乳化/溶解/生物降解) -->
+        <!-- 5.2 油污風化過程與 7 項質量平衡監測 (S-4: 蒸發/溶解/生物降解/自然分散/沉降/擱淺/殘存) -->
         <div class="spill-status-box weathering-box" id="spill-weathering-box">
           <div class="current-box-header">
-            <span class="current-box-title">🧪 風化過程與質量平衡 (Weathering)</span>
-            <span class="weather-oil-badge" id="weather-oil-badge">重質原油</span>
+            <span class="current-box-title">🧪 風化過程與 7 項質量平衡</span>
+            <span class="weather-oil-badge" id="weather-oil-badge">船用重燃油</span>
           </div>
           <div class="current-detail-row">
-            <span class="drift-lbl">油種物性參數：</span>
-            <span class="drift-val text-warning" id="weather-oil-props">密度 0.93 t/m³ ｜ 黏度 350 cP</span>
+            <span class="drift-lbl">物性與環境：</span>
+            <span class="drift-val text-warning" id="weather-oil-props">--</span>
           </div>
           <div class="current-grid">
             <div class="current-stat-item">
-              <span class="c-stat-lbl">蒸發損失 (Evap.)</span>
-              <span class="c-stat-val text-cyan" id="weather-evap">-- 噸 (0%)</span>
+              <span class="c-stat-lbl">蒸發 (Mackay)</span>
+              <span class="c-stat-val text-cyan" id="weather-evap">--</span>
             </div>
             <div class="current-stat-item">
-              <span class="c-stat-lbl">溶解與生物降解</span>
-              <span class="c-stat-val text-cyan" id="weather-disp-bio">-- 噸 (0%)</span>
+              <span class="c-stat-lbl">溶解 (水溶分率)</span>
+              <span class="c-stat-val text-cyan" id="weather-dissolved">--</span>
             </div>
             <div class="current-stat-item">
-              <span class="c-stat-lbl">乳化含水 / 體積膨脹</span>
-              <span class="c-stat-val text-warning" id="weather-emulsion">含水 0% (×1.0)</span>
+              <span class="c-stat-lbl">生物降解 (&lt;1%/72h)</span>
+              <span class="c-stat-val text-cyan" id="weather-biodeg">--</span>
             </div>
             <div class="current-stat-item">
-              <span class="c-stat-lbl">海面乳化總體積</span>
-              <span class="c-stat-val text-orange" id="weather-emulsion-vol">-- m³</span>
+              <span class="c-stat-lbl">自然分散 (Delvigne)</span>
+              <span class="c-stat-val text-cyan" id="weather-dispersed">--</span>
             </div>
+            <div class="current-stat-item">
+              <span class="c-stat-lbl">微粒沉降</span>
+              <span class="c-stat-val text-cyan" id="weather-sediment">--</span>
+            </div>
+            <div class="current-stat-item">
+              <span class="c-stat-lbl">乳化膨脹 / 總體積</span>
+              <span class="c-stat-val text-warning" id="weather-emulsion">--</span>
+            </div>
+          </div>
+          <div class="current-detail-row">
+            <span class="drift-lbl">質量閉合檢核：</span>
+            <span class="drift-val text-cyan" id="weather-mass-closure">--</span>
           </div>
         </div>
 
-        <!-- 5.5 岸際擱淺機率與環境敏感度監測卡片 (ESI & Probability Map) -->
+        <!-- 5.5 一致化 50 組系集岸際擱淺機率與 ESI 逐岸段清單 (S-5 / S-6) -->
         <div class="spill-status-box coastal-impact-box" id="spill-coastal-box">
           <div class="current-box-header">
-            <span class="current-box-title">🏖️ 岸際擱淺機率與環境敏感度 (ESI)</span>
+            <span class="current-box-title">🏖️ 50 組系集擱淺機率與 ESI 岸段</span>
             <span class="coastal-contact-badge contact-safe" id="coastal-status-badge">🌊 低擱淺風險</span>
           </div>
           <div class="current-grid">
             <div class="current-stat-item">
-              <span class="c-stat-lbl">最高岸際擱淺機率</span>
-              <span class="c-stat-val text-cyan" id="coastal-contact-state">&lt; 5% (低風險)</span>
+              <span class="c-stat-lbl">系集擱淺機率 (95% CI)</span>
+              <span class="c-stat-val text-cyan" id="coastal-contact-state">0% (0/50 組)</span>
             </div>
             <div class="current-stat-item">
-              <span class="c-stat-lbl">預估擱淺區間 (P10-P90)</span>
+              <span class="c-stat-lbl">P10-P90 擱淺量</span>
               <span class="c-stat-val text-red" id="coastal-accum-tons">0.0 ~ 0.0 噸</span>
             </div>
             <div class="current-stat-item">
@@ -365,17 +472,19 @@
               <span class="c-stat-val text-orange" id="coastal-sea-remaining">-- 噸</span>
             </div>
             <div class="current-stat-item">
-              <span class="c-stat-lbl">潛在威脅岸線 (≥10%)</span>
+              <span class="c-stat-lbl">威脅岸線總長 (合計)</span>
               <span class="c-stat-val text-warning" id="coastal-impact-length">0.0 公里</span>
             </div>
           </div>
           <div class="current-detail-row">
-            <span class="drift-lbl">高敏感岸線威脅 (ESI)：</span>
-            <span class="drift-val text-cyan" id="coastal-impact-locations">油團尚處外海，暫無高敏感岸線威脅</span>
+            <span class="drift-lbl">逐岸段 ESI 清單（教學簡化版，非官方圖資）：</span>
+          </div>
+          <div class="esi-segment-list" id="esi-segment-list">
+            <div class="esi-empty">油團尚處外海，暫無受威脅之 ESI 岸段。</div>
           </div>
           <div class="current-detail-row">
-            <span class="drift-lbl">敏感岸線優先佈防參考：</span>
-            <span class="drift-val" id="coastal-cleanup-action">依擱淺機率圖與岸線環境敏感度 (ESI)，模擬評估紅樹林、珊瑚礁、養殖區與漁港之優先佈防順序。</span>
+            <span class="drift-lbl">優先佈防參考：</span>
+            <span class="drift-val" id="coastal-cleanup-action">--</span>
           </div>
         </div>
       </div>
@@ -414,6 +523,33 @@
 
   </main>
 
+  <!-- 方法、限制與孿生實驗 (OSSE) 驗證彈窗 (U-5 / S-7) -->
+  <div class="methods-modal-backdrop" id="methods-modal" role="dialog" aria-modal="true" aria-labelledby="methods-modal-title" hidden>
+    <div class="methods-modal-card">
+      <div class="methods-modal-header">
+        <h2 id="methods-modal-title">📘 模型方法、資料來源限制與孿生實驗驗證</h2>
+        <button type="button" class="methods-modal-close" id="btn-close-methods" aria-label="關閉視窗">✕</button>
+      </div>
+      <div class="methods-modal-body">
+        <p class="methods-disclaimer">
+          <strong>定位與限制聲明：</strong>本系統為教學與情境推演原型工具，<strong>非官方海污預警系統，不得作為緊急應變決策依據</strong>。所有海流格點、鋒面／颱風風場序列與系集擾動皆為合成／氣候態資料（<code>synthetic</code>），未連線即時浮標或衛星觀測。
+        </p>
+        <h3>1. 物理公式與公開文獻出處</h3>
+        <ul class="methods-list">
+          <li><strong>空間海流平流 (S-1)</strong>：0.15° (~16 km) 空間格點場（含黑潮跨岸剪力、季節流型、合成渦旋與近岸減速），雙線性內插搭配 <strong>RK4 四階 Runge-Kutta</strong> 積分。</li>
+          <li><strong>風漂移與四分潮 (S-1/S-2)</strong>：Ekman 風漂移 1.8%（北半球右偏 18°）+ Stokes 漂移 1.2%（順風）；天文潮流採 J2000.0 之 <strong>M2、S2、K1、O1</strong> 四分潮調和合成。</li>
+          <li><strong>油品與風化 (S-3/S-4)</strong>：6 種油品物性參考 <strong>NOAA ADIOS2</strong>；蒸發採 <strong>Mackay (1980)</strong> 並隨海溫縮放；自然分散採 <strong>Delvigne &amp; Sweeney (1988)</strong> 波浪捲入公式；溶解與生物降解分列（72 小時內生物降解 &lt; 1%）；鹽度固定假設 34.5 PSU。</li>
+          <li><strong>Fay (1971) 初期擴展模型</strong>：重力—慣性、重力—黏滯、表面張力—黏滯三階段估算，僅適用 0–6 小時初期擴展面積，不含風漂移與科氏力。</li>
+          <li><strong>系集與 ESI (S-5/S-6)</strong>：50 組一致化系集（風向 ±15°、風速 ±30%、流速 ±20%、Kh 對數常態），由同一批系集同時產出擱淺機率 (95% CI) 與 P10–P90 擱淺量；ESI 為教學簡化版（非官方圖資）。</li>
+        </ul>
+        <h3>2. 孿生實驗驗證 (Twin Experiment / OSSE, S-7)</h3>
+        <p class="methods-sub">以已知強迫場產生合成真值軌跡，再以擾動強迫（風向 +8°、風速 +15%、海流 -10%、Kh ×1.25）重演並量化誤差。<strong>未使用出海採樣資料</strong>。</p>
+        <button type="button" class="mini-tool-btn" id="btn-run-twin-exp">▶ 以目前座標執行孿生實驗 (6–72h)</button>
+        <div class="twin-exp-result" id="twin-exp-result">尚未執行，請點擊上方按鈕產生誤差統計表。</div>
+      </div>
+    </div>
+  </div>
+
   <!-- Leaflet JS (Local offline bundle with CDN fallback) -->
   <script src="lib/leaflet.js"></script>
   <script>
@@ -424,6 +560,7 @@
   <!-- Data & Application Scripts -->
   <script src="taiwan-geojson.js"></script>
   <script src="tide-data.js"></script>
+  <script src="physics-engine.js"></script>
   <script src="app.js"></script>
 
   <!-- PWA Service Worker 註冊、離線狀態偵測與桌面版生命週期 -->

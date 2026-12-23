@@ -25,6 +25,7 @@ namespace TaiwanPortsSpillSim
             { "sw.js", "app_sw.js" },
             { "USER_MANUAL.pdf", "app_user_manual.pdf" },
             { "style.css", "app_style.css" },
+            { "physics-engine.js", "app_physics_engine.js" },
             { "app.js", "app_app.js" },
             { "taiwan-geojson.js", "app_taiwan_geojson.js" },
             { "taiwan.geojson", "app_taiwan.geojson" },

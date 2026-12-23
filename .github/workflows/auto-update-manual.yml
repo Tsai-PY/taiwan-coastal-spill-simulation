@@ -5,6 +5,7 @@ on:
     branches: [ main ]
     paths:
       - 'app.js'
+      - 'physics-engine.js'
       - 'index.html'
       - 'style.css'
       - 'build-manual.js'
@@ -31,6 +32,9 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends fonts-noto-cjk
+
+      - name: Run automated acceptance tests (U-6 CI)
+        run: node test-acceptance.js
 
       - name: Regenerate USER_MANUAL.pdf
         run: node build-manual.js

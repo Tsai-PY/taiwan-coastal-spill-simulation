@@ -3,12 +3,13 @@
 // 快取核心 App Shell 靜態資源以提升啟動速度並支援離線操作
 // ============================================================================
 
-const CACHE_NAME = 'tw-spill-sim-pwa-v1';
+const CACHE_NAME = 'tw-spill-sim-pwa-v2';
 
 const APP_SHELL_ASSETS = [
   './',
   './index.html',
   './style.css',
+  './physics-engine.js',
   './app.js',
   './tide-data.js',
   './taiwan-geojson.js',

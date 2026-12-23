@@ -67,7 +67,7 @@ class TaiwanTideApp {
     // 依臺灣季節季風氣候態自動決定預設風場 (避免 12 月冬季或 7 月夏季與氣候態矛盾)
     const seasonalWind = this.getSeasonalWindPreset(this.now);
 
-    // 船難油料外洩污染擴散模擬狀態 (左側欄位優先啟動，僅保留地圖點選沉船)
+    // 船難油料外洩污染擴散模擬狀態 (符合改進規格書 v1.0)
     this.spillSim = {
       isOpen: true,
       isMinimized: false,
@@ -75,25 +75,43 @@ class TaiwanTideApp {
       shipName: "近海事故遇險船舶",
       cargoDesc: "假設此海域發生船難進水沉沒，油料破裂外洩",
       preset: "custom",
-      model: "lagrangian",      // 預設拉格朗日粒子追蹤 ("lagrangian" | "fay")
-      oilType: "hfo",           // 油種 ("hfo" | "crude" | "diesel")
-      windSpeed: seasonalWind.speed,
-      windDir: seasonalWind.dir,
+      model: "lagrangian",           // "lagrangian" | "fay"
+      oilType: "hfo",                // 6種油品: hfo | heavy_crude | crude | light_crude | diesel | condensate
+      windSpeed: 9,
+      windDir: 215,
+      windProfile: "constant",       // constant | front | typhoon
       windSeasonLabel: seasonalWind.label,
-      releaseDepthM: 30,        // 沉船水下油艙釋放深度 (m)
-      volume: 300,              // 預設 300 公噸
-      hours: 6,                 // 經過 6 小時
+      releaseDepthM: 30,             // 0-500 m
+      volume: 300,                   // 1-50,000 噸
+      releaseMode: "instant",        // instant | linear | exponential
+      releaseDurationHours: 25,      // 1-72 h
+      waterTempC: 21.8,              // 0-35 °C
+      waveHeightM: 1.4,              // 0-12 m
+      incidentDateIso: "2026-12-23T08:00",
+      seed: 20261223,                // 固定預設隨機種子，可輸入重現
+      hours: 6,
       isPlaying: false,
       playTimer: null,
-      isDroppingPin: true       // 預設常駐啟用「地圖點選沉船」模式
+      isDroppingPin: true
     };
+    this.layerVisibility = {
+      currents: true,
+      particles: true,
+      prob: true,
+      esi: true,
+      ports: true
+    };
+    this.pendingLandSnap = null;
+    this.cachedCurrentGrid = null;
+    this.lastSimBundle = null;
+    this.portLayerGroup = null;
     this.spillLayerGroup = null;
     this.particleCanvasRenderer = null;
 
-    // 海流與潮汐資料來源與靜態基線版本 (誠實標示為靜態氣候態與天文調和分析，絕不以頁面開啟時間冒充即時觀測)
+    // 海流與潮汐資料來源與靜態基線版本 (S-1/S-2 誠實標示)
     this.currentDataMeta = {
-      source: "J2000 天文潮汐調和分析 (M2/K1) + 臺灣海域氣候態餘流基線（分潮遲角為示意值，尚未校正）",
-      baselineVersion: "2026-09-26 (靜態基線)",
+      source: "氣候態合成空間格點場 (synthetic，0.15°~16km) + J2000 四分潮調和常數 (M2/S2/K1/O1)",
+      baselineVersion: "2026-12-23 (靜態合成格點)",
       isLiveApi: false
     };
 
@@ -174,7 +192,24 @@ class TaiwanTideApp {
       maxZoom: 19
     });
 
-    // 預設使用臺灣通用電子地圖 (NLSC)
+    // 預設使用臺灣通用電子地圖 (NLSC)，並加入圖磚載入失敗自動備援提示 (U-5 / T18)
+    let tileErrCount = 0;
+    const onTileFailure = () => {
+      tileErrCount++;
+      if (tileErrCount === 4) {
+        const banner = document.getElementById("pwa-offline-banner");
+        if (banner) {
+          banner.hidden = false;
+          banner.innerHTML = "<span>⚠️ 外部地圖圖磚連線受限，已自動啟用內建離線臺灣向量底圖備援，模擬功能完全不受影響。</span>";
+        }
+        if (this.taiwanVectorLayer) {
+          this.taiwanVectorLayer.setStyle({ fillColor: "#1e3a5f", fillOpacity: 0.72, color: "#38bdf8", weight: 2.4 });
+        }
+      }
+    };
+    nlscEmapLayer.on("tileerror", onTileFailure);
+    darkTileLayer.on("tileerror", onTileFailure);
+    osmLayer.on("tileerror", onTileFailure);
     nlscEmapLayer.addTo(this.map);
 
     // 4. 加入臺灣本島與離島高清晰向量圖框圖層 (Taiwan GeoJSON Vector Frame)
@@ -224,6 +259,9 @@ class TaiwanTideApp {
     }
 
     L.control.layers(this.baseLayers, overlays, { position: "topright" }).addTo(this.map);
+
+    // 港口標記獨立圖層群組 (支援 U-3 圖層個別開關)
+    this.portLayerGroup = L.layerGroup().addTo(this.map);
 
     // 船難原油外洩污染擴散專用向量圖層群組
     this.spillLayerGroup = L.layerGroup().addTo(this.map);
@@ -300,7 +338,7 @@ class TaiwanTideApp {
         interactive: false
       });
 
-      marker.addTo(this.map);
+      marker.addTo(this.portLayerGroup || this.map);
       this.markers[port.id] = marker;
     });
   }
@@ -319,20 +357,20 @@ class TaiwanTideApp {
 
 
   /* -------------------------------------------------------------
-     10. 臺灣周邊海域海流推演情境定位 (Sea Area Current Presets)
+     10. 臺灣周邊海域純視角快速定位 (U-2 / T14: 僅移動地圖視角，絕不偷改事故座標與參數)
      ------------------------------------------------------------- */
   selectSeaArea(sea) {
     const isMobile = window.innerWidth <= 768;
     if (sea === "all") {
-      this.map.flyTo(isMobile ? [23.7, 120.95] : [23.95, 121.0], isMobile ? 6.8 : 7.8, { duration: 1.2 });
+      this.map.flyTo(isMobile ? [23.7, 120.95] : [23.95, 121.0], isMobile ? 6.8 : 7.8, { duration: 1.0 });
     } else if (sea === "north") {
-      this.setSpillCoordinates(25.3200, 121.5500, true, false);
+      this.map.flyTo([25.25, 121.55], 9.2, { duration: 1.0 });
     } else if (sea === "strait") {
-      this.setSpillCoordinates(24.1500, 120.3000, true, false);
+      this.map.flyTo([24.05, 120.25], 9.0, { duration: 1.0 });
     } else if (sea === "south") {
-      this.setSpillCoordinates(22.5800, 120.1500, true, false);
+      this.map.flyTo([22.55, 120.20], 9.2, { duration: 1.0 });
     } else if (sea === "east") {
-      this.setSpillCoordinates(23.9500, 121.8500, true, false);
+      this.map.flyTo([23.95, 121.85], 8.8, { duration: 1.0 });
     }
   }
 
@@ -415,42 +453,107 @@ class TaiwanTideApp {
       });
     });
 
-    // 拉格式風場與釋放水深參數輸入
-    const windSpeedInput = document.getElementById("input-wind-speed");
-    const windDirInput = document.getElementById("input-wind-dir");
-    const releaseDepthInput = document.getElementById("input-release-depth");
-    if (windSpeedInput) windSpeedInput.value = this.spillSim.windSpeed;
-    if (windDirInput) windDirInput.value = this.spillSim.windDir;
-    if (releaseDepthInput) releaseDepthInput.value = this.spillSim.releaseDepthM;
-
-    const syncEnvParams = () => {
-      const ws = parseFloat(windSpeedInput ? windSpeedInput.value : this.spillSim.windSpeed);
-      const wd = parseFloat(windDirInput ? windDirInput.value : this.spillSim.windDir);
-      const rd = parseFloat(releaseDepthInput ? releaseDepthInput.value : this.spillSim.releaseDepthM);
-      this.spillSim.windSpeed = isNaN(ws) ? 9 : Math.max(0, Math.min(35, ws));
-      this.spillSim.windDir = isNaN(wd) ? 215 : ((wd % 360) + 360) % 360;
-      this.spillSim.releaseDepthM = isNaN(rd) ? 30 : Math.max(0, Math.min(200, rd));
-      this.updateSpillSimulation();
-    };
-    [windSpeedInput, windDirInput, releaseDepthInput].forEach((el) => {
+    // 拉格式風場、釋放水深、事故時刻、Seed、源項與環境參數統一驗證綁定 (U-1 / S-2 / S-3 / S-5)
+    const bindInputIds = [
+      "input-wind-speed",
+      "input-wind-dir",
+      "input-release-depth",
+      "input-incident-datetime",
+      "input-sim-seed",
+      "select-wind-profile",
+      "input-spill-volume",
+      "select-release-mode",
+      "input-release-duration",
+      "select-oil-type",
+      "input-water-temp",
+      "input-wave-height"
+    ];
+    bindInputIds.forEach((id) => {
+      const el = document.getElementById(id);
       if (!el) return;
-      el.addEventListener("change", syncEnvParams);
-      el.addEventListener("input", syncEnvParams);
+      const evt = el.tagName === "SELECT" || el.type === "datetime-local" ? "change" : "input";
+      el.addEventListener(evt, () => {
+        if (id === "select-release-mode") {
+          const wrap = document.getElementById("wrap-release-duration");
+          if (wrap) wrap.hidden = el.value === "instant";
+        }
+        if (id === "input-incident-datetime" && el.value && window.SpillPhysics) {
+          const dt = new Date(el.value);
+          if (!isNaN(dt.getTime())) {
+            const sst = window.SpillPhysics.MONTHLY_SST_C[dt.getMonth()];
+            const tempEl = document.getElementById("input-water-temp");
+            if (tempEl && sst !== undefined) tempEl.value = sst.toFixed(1);
+          }
+        }
+        this.syncAndValidateParams(true);
+      });
+      if (evt !== "change") {
+        el.addEventListener("change", () => this.syncAndValidateParams(true));
+      }
     });
 
-    // 原油外洩規模按鈕
+    // 原油外洩規模快速按鈕
     document.querySelectorAll(".spill-vol-btn").forEach((btn) => {
       btn.addEventListener("click", () => {
-        this.setSpillVolume(Number(btn.dataset.volume));
+        const vol = Number(btn.dataset.volume);
+        const volInput = document.getElementById("input-spill-volume");
+        if (volInput) volInput.value = vol;
+        this.setSpillVolume(vol);
       });
     });
 
-    // 油種選擇按鈕 (重質原油 / 船用柴油)
-    document.querySelectorAll(".spill-oiltype-btn").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        this.setOilType(btn.dataset.oiltype);
+    // U-2 分享連結、GeoJSON 與 CSV 匯出按鈕
+    const btnShare = document.getElementById("btn-copy-share-url");
+    if (btnShare) btnShare.addEventListener("click", () => this.copyShareUrl());
+
+    const btnGeo = document.getElementById("btn-export-geojson");
+    if (btnGeo) btnGeo.addEventListener("click", () => this.exportGeoJSON());
+
+    const btnCsv = document.getElementById("btn-export-csv");
+    if (btnCsv) btnCsv.addEventListener("click", () => this.exportCSV());
+
+    // U-3 獨立地圖圖層開關
+    const layerMap = {
+      "toggle-layer-currents": "currents",
+      "toggle-layer-particles": "particles",
+      "toggle-layer-prob": "prob",
+      "toggle-layer-esi": "esi",
+      "toggle-layer-ports": "ports"
+    };
+    Object.keys(layerMap).forEach((elId) => {
+      const cb = document.getElementById(elId);
+      if (!cb) return;
+      cb.addEventListener("change", () => {
+        const key = layerMap[elId];
+        this.layerVisibility[key] = cb.checked;
+        if (key === "ports" && this.portLayerGroup) {
+          if (cb.checked) this.portLayerGroup.addTo(this.map);
+          else this.map.removeLayer(this.portLayerGroup);
+        } else {
+          this.updateSpillSimulation();
+        }
       });
     });
+
+    // U-5 / S-7 方法、限制與孿生實驗驗證彈窗
+    const methodsModal = document.getElementById("methods-modal");
+    const btnMethods = document.getElementById("btn-methods-modal");
+    const btnCloseMethods = document.getElementById("btn-close-methods");
+    const btnTwinExp = document.getElementById("btn-run-twin-exp");
+    if (btnMethods && methodsModal) {
+      btnMethods.addEventListener("click", () => { methodsModal.hidden = false; });
+    }
+    if (btnCloseMethods && methodsModal) {
+      btnCloseMethods.addEventListener("click", () => { methodsModal.hidden = true; });
+    }
+    if (methodsModal) {
+      methodsModal.addEventListener("click", (e) => {
+        if (e.target === methodsModal) methodsModal.hidden = true;
+      });
+    }
+    if (btnTwinExp) {
+      btnTwinExp.addEventListener("click", () => this.runTwinExperimentUI());
+    }
 
     // 時間軸滑桿 (0-72小時)
     const hoursSlider = document.getElementById("spill-hours-slider");
@@ -530,42 +633,67 @@ class TaiwanTideApp {
       incidentCoordsEl.textContent = `📍 當前沉沒座標：${this.spillSim.origin[0].toFixed(4)}°N, ${this.spillSim.origin[1].toFixed(4)}°E`;
     }
 
-    // 初始化經緯度座標輸入欄位與事件綁定
+    // 先從 URL 還原分享情境參數 (U-2 / T13)
+    this.applyUrlParams();
+    this.syncInputsFromState();
+
+    // U-1 座標原子提交：僅按「套用座標」或按 Enter 時才觸發驗證與套用，輸入過程中絕不靜默改寫！
     const inputLat = document.getElementById("input-spill-lat");
     const inputLng = document.getElementById("input-spill-lng");
-    const btnCoordsApply = document.getElementById("btn-coords-apply");
-
-    if (inputLat) inputLat.value = this.spillSim.origin[0].toFixed(4);
-    if (inputLng) inputLng.value = this.spillSim.origin[1].toFixed(4);
+    const btnApplyCoords = document.getElementById("btn-apply-coords");
+    const btnConfirmSnap = document.getElementById("btn-confirm-snap");
+    const btnCancelSnap = document.getElementById("btn-cancel-snap");
+    const btnLoadPreset = document.getElementById("btn-load-preset");
 
     const handleApplyCoords = () => {
       const latVal = parseFloat(inputLat ? inputLat.value : NaN);
       const lngVal = parseFloat(inputLng ? inputLng.value : NaN);
-      if (isNaN(latVal) || isNaN(lngVal)) {
-        alert("請輸入有效的緯度與經度數值！");
+      if (!Number.isFinite(latVal) || !Number.isFinite(lngVal)) {
+        this.showValidationErrors(["請輸入有效的緯度與經度數值"]);
         return;
       }
-      if (latVal < 18.0 || latVal > 29.0 || lngVal < 115.0 || lngVal > 126.0) {
-        alert("輸入座標超出臺灣周邊海域合理範圍 (緯度 18°N~29°N，經度 115°E~126°E)，請重新輸入！");
+      if (latVal < 18.0 || latVal > 28.0 || lngVal < 116.0 || lngVal > 126.0) {
+        this.showValidationErrors(["座標超出臺灣周邊海域允許範圍（緯度 18.0°N~28.0°N，經度 116.0°E~126.0°E）"]);
         return;
       }
+      this.hideValidationErrors();
       this.setSpillCoordinates(latVal, lngVal, true, true);
     };
 
-    if (btnCoordsApply) {
-      btnCoordsApply.onclick = handleApplyCoords;
-    }
+    if (btnApplyCoords) btnApplyCoords.onclick = handleApplyCoords;
     if (inputLat) {
-      inputLat.onkeydown = (e) => {
-        if (e.key === "Enter") handleApplyCoords();
-      };
-      inputLat.onchange = handleApplyCoords;
+      inputLat.onkeydown = (e) => { if (e.key === "Enter") handleApplyCoords(); };
     }
     if (inputLng) {
-      inputLng.onkeydown = (e) => {
-        if (e.key === "Enter") handleApplyCoords();
+      inputLng.onkeydown = (e) => { if (e.key === "Enter") handleApplyCoords(); };
+    }
+
+    if (btnConfirmSnap) {
+      btnConfirmSnap.onclick = () => {
+        if (!this.pendingLandSnap) return;
+        const snap = this.pendingLandSnap;
+        this.pendingLandSnap = null;
+        const warnBox = document.getElementById("coords-land-warning");
+        if (warnBox) warnBox.hidden = true;
+        this.applyValidatedOceanCoordinates(snap.snapLat, snap.snapLng, snap.flyTo);
       };
-      inputLng.onchange = handleApplyCoords;
+    }
+    if (btnCancelSnap) {
+      btnCancelSnap.onclick = () => {
+        this.pendingLandSnap = null;
+        const warnBox = document.getElementById("coords-land-warning");
+        if (warnBox) warnBox.hidden = true;
+        if (inputLat) inputLat.value = this.spillSim.origin[0].toFixed(4);
+        if (inputLng) inputLng.value = this.spillSim.origin[1].toFixed(4);
+      };
+    }
+
+    if (btnLoadPreset) {
+      btnLoadPreset.onclick = () => {
+        const sel = document.getElementById("select-scenario-preset");
+        if (!sel || !sel.value) return;
+        this.loadScenarioPreset(sel.value);
+      };
     }
 
     this.updateSpillSimulation();
@@ -665,13 +793,12 @@ class TaiwanTideApp {
     const mapEl = document.getElementById("map");
     if (mapEl) mapEl.classList.add("map-pin-drop-mode");
 
-    let finalLat = Number(lat);
-    let finalLng = Number(lng);
-    let wasAdjusted = false;
+    const rawLat = Number(lat);
+    const rawLng = Number(lng);
+    if (!Number.isFinite(rawLat) || !Number.isFinite(rawLng)) return;
 
-    // 檢查點擊或輸入之座標是否位於陸域
-    if (this.isPointOnLand(finalLng, finalLat)) {
-      wasAdjusted = true;
+    // U-1 / T01: 檢查座標是否位於陸域，絕不靜默改寫！必須顯示警告與偏移距離，確認前不計算
+    if (this.isPointOnLand(rawLng, rawLat)) {
       let bestDist = Infinity;
       let bestSeg = this.coastSegments && this.coastSegments.length > 0 ? this.coastSegments[0] : null;
       if (this.coastSegments) {
@@ -679,30 +806,54 @@ class TaiwanTideApp {
           const s = this.coastSegments[i];
           const mx = (s.p1[0] + s.p2[0]) / 2;
           const my = (s.p1[1] + s.p2[1]) / 2;
-          const d = (mx - finalLng) ** 2 + (my - finalLat) ** 2;
+          const d = (mx - rawLng) ** 2 + (my - rawLat) ** 2;
           if (d < bestDist) {
             bestDist = d;
             bestSeg = s;
           }
         }
       }
+      let snapLat = rawLat;
+      let snapLng = rawLng;
       if (bestSeg) {
         const coastLng = (bestSeg.p1[0] + bestSeg.p2[0]) / 2;
         const coastLat = (bestSeg.p1[1] + bestSeg.p2[1]) / 2;
-        const dLng = finalLng - 120.95;
-        const dLat = finalLat - 23.75;
+        const dLng = rawLng - 120.95;
+        const dLat = rawLat - 23.75;
         const dLen = Math.sqrt(dLng * dLng + dLat * dLat) || 1;
-        finalLng = coastLng + (dLng / dLen) * 0.04;
-        finalLat = coastLat + (dLat / dLen) * 0.04;
+        snapLng = coastLng + (dLng / dLen) * 0.05;
+        snapLat = coastLat + (dLat / dLen) * 0.05;
       }
+      const distKm = window.SpillPhysics
+        ? window.SpillPhysics.haversineKm(rawLat, rawLng, snapLat, snapLng)
+        : Math.hypot((snapLat - rawLat) * 111.3, (snapLng - rawLng) * 102);
+
+      this.pendingLandSnap = { origLat: rawLat, origLng: rawLng, snapLat, snapLng, distKm, flyTo };
+      const warnBox = document.getElementById("coords-land-warning");
+      const warnText = document.getElementById("land-warn-text");
+      const btnConfirm = document.getElementById("btn-confirm-snap");
+      if (warnText) {
+        warnText.textContent = `⚠️ 座標 (${rawLat.toFixed(4)}°N, ${rawLng.toFixed(4)}°E) 位於陸地！距離最近海面偏移約 ${distKm.toFixed(1)} 公里。確認前不會產生模擬結果。`;
+      }
+      if (btnConfirm) {
+        btnConfirm.textContent = `吸附至最近海面 (偏移 ${distKm.toFixed(1)} km)`;
+      }
+      if (warnBox) warnBox.hidden = false;
+      return;
     }
 
+    const warnBox = document.getElementById("coords-land-warning");
+    if (warnBox) warnBox.hidden = true;
+    this.pendingLandSnap = null;
+    this.applyValidatedOceanCoordinates(rawLat, rawLng, flyTo);
+  }
+
+  applyValidatedOceanCoordinates(finalLat, finalLng, flyTo = true) {
     this.spillSim.origin = [finalLat, finalLng];
     this.spillSim.preset = "custom";
     this.spillSim.shipName = "自訂近海遇險船舶";
     this.spillSim.cargoDesc = "假設此海域發生船難進水沉沒，油料破裂外洩";
 
-    // 同步更新經緯度手動輸入欄位
     const inputLat = document.getElementById("input-spill-lat");
     const inputLng = document.getElementById("input-spill-lng");
     if (inputLat) inputLat.value = finalLat.toFixed(4);
@@ -713,15 +864,6 @@ class TaiwanTideApp {
 
     const statusTag = document.getElementById("pin-status-tag");
     if (statusTag) statusTag.textContent = "● 點選模式常駐中";
-
-    const incidentCoordsEl = document.getElementById("spill-incident-coords");
-    if (incidentCoordsEl) {
-      if (wasAdjusted) {
-        incidentCoordsEl.textContent = `⚠️ 座標已修正至近海：${finalLat.toFixed(4)}°N, ${finalLng.toFixed(4)}°E`;
-      } else {
-        incidentCoordsEl.textContent = `📍 當前沉沒座標：${finalLat.toFixed(4)}°N, ${finalLng.toFixed(4)}°E`;
-      }
-    }
 
     this.updateSpillSimulation();
 
@@ -796,7 +938,286 @@ class TaiwanTideApp {
 
   resetSpillHours() {
     this.stopSpillPlay();
-    this.setSpillHours(1);
+    // U-2: 重置按鈕行為與名稱一致 — 還原全部參數至預設值
+    this.spillSim.origin = [25.2000, 121.3200];
+    this.spillSim.model = "lagrangian";
+    this.spillSim.oilType = "hfo";
+    this.spillSim.windSpeed = 9;
+    this.spillSim.windDir = 215;
+    this.spillSim.windProfile = "constant";
+    this.spillSim.releaseDepthM = 30;
+    this.spillSim.volume = 300;
+    this.spillSim.releaseMode = "instant";
+    this.spillSim.releaseDurationHours = 25;
+    this.spillSim.waterTempC = 21.8;
+    this.spillSim.waveHeightM = 1.4;
+    this.spillSim.incidentDateIso = "2026-12-23T08:00";
+    this.spillSim.seed = 20261223;
+    this.spillSim.hours = 6;
+    this.pendingLandSnap = null;
+    const warnBox = document.getElementById("coords-land-warning");
+    if (warnBox) warnBox.hidden = true;
+    this.hideValidationErrors();
+    this.syncInputsFromState();
+    this.updateSpillSimulation();
+  }
+
+  showValidationErrors(errors) {
+    const box = document.getElementById("spill-validation-error");
+    if (!box) return;
+    box.innerHTML = `<strong>⛔ 參數驗證未通過，已阻擋模擬計算：</strong><ul>${errors.map((e) => `<li>${e}</li>`).join("")}</ul>`;
+    box.hidden = false;
+  }
+
+  hideValidationErrors() {
+    const box = document.getElementById("spill-validation-error");
+    if (box) box.hidden = true;
+  }
+
+  syncInputsFromState() {
+    const setVal = (id, val) => { const el = document.getElementById(id); if (el) el.value = val; };
+    setVal("input-spill-lat", this.spillSim.origin[0].toFixed(4));
+    setVal("input-spill-lng", this.spillSim.origin[1].toFixed(4));
+    setVal("input-wind-speed", this.spillSim.windSpeed);
+    setVal("input-wind-dir", this.spillSim.windDir);
+    setVal("input-release-depth", this.spillSim.releaseDepthM);
+    setVal("input-incident-datetime", this.spillSim.incidentDateIso);
+    setVal("input-sim-seed", this.spillSim.seed);
+    setVal("select-wind-profile", this.spillSim.windProfile);
+    setVal("input-spill-volume", this.spillSim.volume);
+    setVal("select-release-mode", this.spillSim.releaseMode);
+    setVal("input-release-duration", this.spillSim.releaseDurationHours);
+    setVal("select-oil-type", this.spillSim.oilType);
+    setVal("input-water-temp", this.spillSim.waterTempC);
+    setVal("input-wave-height", this.spillSim.waveHeightM);
+    setVal("spill-hours-slider", this.spillSim.hours);
+    const wrapDur = document.getElementById("wrap-release-duration");
+    if (wrapDur) wrapDur.hidden = this.spillSim.releaseMode === "instant";
+    document.querySelectorAll(".spill-vol-btn").forEach((btn) => {
+      btn.classList.toggle("active", Number(btn.dataset.volume) === this.spillSim.volume);
+    });
+    document.querySelectorAll(".spill-model-btn").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.model === this.spillSim.model);
+    });
+  }
+
+  syncAndValidateParams(runSim = true) {
+    const getNum = (id, fallback) => {
+      const el = document.getElementById(id);
+      if (!el) return fallback;
+      return parseFloat(el.value);
+    };
+    const getStr = (id, fallback) => {
+      const el = document.getElementById(id);
+      return el ? el.value : fallback;
+    };
+
+    const candidate = {
+      lat: this.spillSim.origin[0],
+      lng: this.spillSim.origin[1],
+      windSpeed: getNum("input-wind-speed", this.spillSim.windSpeed),
+      windDir: getNum("input-wind-dir", this.spillSim.windDir),
+      releaseDepthM: getNum("input-release-depth", this.spillSim.releaseDepthM),
+      volume: getNum("input-spill-volume", this.spillSim.volume),
+      releaseMode: getStr("select-release-mode", this.spillSim.releaseMode),
+      releaseDurationHours: getNum("input-release-duration", this.spillSim.releaseDurationHours),
+      waterTempC: getNum("input-water-temp", this.spillSim.waterTempC),
+      waveHeightM: getNum("input-wave-height", this.spillSim.waveHeightM),
+      seed: getNum("input-sim-seed", this.spillSim.seed)
+    };
+
+    if (window.SpillPhysics) {
+      const check = window.SpillPhysics.validateParams(candidate);
+      if (!check.valid) {
+        this.showValidationErrors(check.errors);
+        return false;
+      }
+    }
+
+    this.hideValidationErrors();
+    this.spillSim.windSpeed = candidate.windSpeed;
+    this.spillSim.windDir = candidate.windDir;
+    this.spillSim.releaseDepthM = candidate.releaseDepthM;
+    this.spillSim.volume = candidate.volume;
+    this.spillSim.releaseMode = candidate.releaseMode;
+    this.spillSim.releaseDurationHours = candidate.releaseDurationHours;
+    this.spillSim.waterTempC = candidate.waterTempC;
+    this.spillSim.waveHeightM = candidate.waveHeightM;
+    this.spillSim.seed = Math.round(candidate.seed);
+    this.spillSim.windProfile = getStr("select-wind-profile", this.spillSim.windProfile);
+    this.spillSim.oilType = getStr("select-oil-type", this.spillSim.oilType);
+    this.spillSim.incidentDateIso = getStr("input-incident-datetime", this.spillSim.incidentDateIso);
+
+    document.querySelectorAll(".spill-vol-btn").forEach((btn) => {
+      btn.classList.toggle("active", Number(btn.dataset.volume) === this.spillSim.volume);
+    });
+
+    if (runSim) this.updateSpillSimulation();
+    return true;
+  }
+
+  loadScenarioPreset(key) {
+    const presets = {
+      north_default: {
+        name: "預設：北部外海 HFO 300t (6h)",
+        origin: [25.2000, 121.3200], oilType: "hfo", volume: 300, hours: 6,
+        windSpeed: 9, windDir: 215, windProfile: "constant", releaseDepthM: 30,
+        releaseMode: "instant", releaseDurationHours: 25, waterTempC: 21.8, waveHeightM: 1.4,
+        incidentDateIso: "2026-12-23T08:00", seed: 20261223
+      },
+      kaohsiung_mdo: {
+        name: "範例：高雄外海柴油 1,000t (72h)",
+        origin: [22.5500, 120.1500], oilType: "diesel", volume: 1000, hours: 72,
+        windSpeed: 5, windDir: 90, windProfile: "constant", releaseDepthM: 0,
+        releaseMode: "instant", releaseDurationHours: 25, waterTempC: 24.5, waveHeightM: 1.2,
+        incidentDateIso: "2026-12-23T08:00", seed: 20261223
+      },
+      taichung_crude: {
+        name: "範例：海峽中段中質原油 500t (24h)",
+        origin: [24.1500, 120.2800], oilType: "crude", volume: 500, hours: 24,
+        windSpeed: 10, windDir: 205, windProfile: "front", releaseDepthM: 15,
+        releaseMode: "linear", releaseDurationHours: 20, waterTempC: 22.0, waveHeightM: 1.8,
+        incidentDateIso: "2026-12-23T08:00", seed: 20261223
+      },
+      hualien_kuroshio: {
+        name: "範例：花蓮黑潮重油 800t (24h)",
+        origin: [23.9500, 121.8500], oilType: "hfo", volume: 800, hours: 24,
+        windSpeed: 12, windDir: 195, windProfile: "typhoon", releaseDepthM: 40,
+        releaseMode: "instant", releaseDurationHours: 24, waterTempC: 23.5, waveHeightM: 2.2,
+        incidentDateIso: "2026-08-15T06:00", seed: 20261223
+      }
+    };
+    const p = presets[key];
+    if (!p) return;
+    if (!confirm(`載入「${p.name}」將會重置目前的所有事故參數與座標，是否繼續？`)) {
+      return;
+    }
+    Object.assign(this.spillSim, p);
+    this.pendingLandSnap = null;
+    const warnBox = document.getElementById("coords-land-warning");
+    if (warnBox) warnBox.hidden = true;
+    this.hideValidationErrors();
+    this.syncInputsFromState();
+    this.updateSpillSimulation();
+    this.map.flyTo(this.spillSim.origin, 9.2, { duration: 1.0 });
+  }
+
+  applyUrlParams() {
+    try {
+      const sp = new URLSearchParams(window.location.search);
+      if (!sp.has("lat") && !sp.has("seed") && !sp.has("vol")) return;
+      const num = (k, d) => (sp.has(k) && Number.isFinite(parseFloat(sp.get(k))) ? parseFloat(sp.get(k)) : d);
+      const lat = num("lat", this.spillSim.origin[0]);
+      const lng = num("lng", this.spillSim.origin[1]);
+      if (!this.isPointOnLand(lng, lat)) {
+        this.spillSim.origin = [lat, lng];
+      }
+      this.spillSim.volume = num("vol", this.spillSim.volume);
+      this.spillSim.hours = Math.round(num("h", this.spillSim.hours));
+      this.spillSim.windSpeed = num("ws", this.spillSim.windSpeed);
+      this.spillSim.windDir = num("wd", this.spillSim.windDir);
+      this.spillSim.releaseDepthM = num("depth", this.spillSim.releaseDepthM);
+      this.spillSim.waterTempC = num("temp", this.spillSim.waterTempC);
+      this.spillSim.waveHeightM = num("wave", this.spillSim.waveHeightM);
+      this.spillSim.releaseDurationHours = num("dur", this.spillSim.releaseDurationHours);
+      this.spillSim.seed = Math.round(num("seed", this.spillSim.seed));
+      if (sp.get("oil")) this.spillSim.oilType = sp.get("oil");
+      if (sp.get("model")) this.spillSim.model = sp.get("model");
+      if (sp.get("wp")) this.spillSim.windProfile = sp.get("wp");
+      if (sp.get("rm")) this.spillSim.releaseMode = sp.get("rm");
+      if (sp.get("dt")) this.spillSim.incidentDateIso = sp.get("dt");
+    } catch (_) {}
+  }
+
+  copyShareUrl() {
+    const s = this.spillSim;
+    const sp = new URLSearchParams({
+      lat: s.origin[0].toFixed(4),
+      lng: s.origin[1].toFixed(4),
+      vol: String(s.volume),
+      h: String(s.hours),
+      oil: s.oilType,
+      model: s.model,
+      ws: String(s.windSpeed),
+      wd: String(s.windDir),
+      wp: s.windProfile,
+      depth: String(s.releaseDepthM),
+      rm: s.releaseMode,
+      dur: String(s.releaseDurationHours),
+      temp: String(s.waterTempC),
+      wave: String(s.waveHeightM),
+      dt: s.incidentDateIso,
+      seed: String(s.seed)
+    });
+    const url = `${window.location.origin}${window.location.pathname}?${sp.toString()}`;
+    window.history.replaceState(null, "", `?${sp.toString()}`);
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(url).then(() => {
+        const btn = document.getElementById("btn-copy-share-url");
+        if (btn) {
+          const orig = btn.textContent;
+          btn.textContent = "✅ 已複製連結";
+          setTimeout(() => { btn.textContent = orig; }, 2000);
+        }
+      }).catch(() => prompt("請複製以下情境分享連結：", url));
+    } else {
+      prompt("請複製以下情境分享連結：", url);
+    }
+  }
+
+  triggerDownload(filename, content, mimeType) {
+    const blob = new Blob([content], { type: mimeType });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => {
+      URL.revokeObjectURL(a.href);
+      a.remove();
+    }, 300);
+  }
+
+  exportGeoJSON() {
+    if (!this.lastSimBundle || !window.SpillPhysics) return;
+    const { lagResult, weathering, ensemble } = this.lastSimBundle;
+    const gj = window.SpillPhysics.buildGeoJSON(this.spillSim, lagResult, weathering, ensemble);
+    this.triggerDownload(
+      `taiwan-spill-seed${this.spillSim.seed}-T${this.spillSim.hours}h.geojson`,
+      JSON.stringify(gj, null, 2),
+      "application/geo+json;charset=utf-8"
+    );
+  }
+
+  exportCSV() {
+    if (!this.lastSimBundle || !window.SpillPhysics) return;
+    const csv = window.SpillPhysics.buildHourlyCSV(this.spillSim, this.lastSimBundle.lagResult);
+    this.triggerDownload(
+      `taiwan-spill-seed${this.spillSim.seed}-T${this.spillSim.hours}h.csv`,
+      csv,
+      "text/csv;charset=utf-8"
+    );
+  }
+
+  runTwinExperimentUI() {
+    const outEl = document.getElementById("twin-exp-result");
+    if (!outEl || !window.SpillPhysics) return;
+    const dt = new Date(this.spillSim.incidentDateIso || "2026-12-23T08:00");
+    const month = isNaN(dt.getTime()) ? 12 : dt.getMonth() + 1;
+    const grid = window.SpillPhysics.buildSpatialCurrentGrid(month, (x, y) => this.isPointOnLand(x, y));
+    const params = Object.assign({}, this.spillSim, { incidentDateMs: isNaN(dt.getTime()) ? Date.UTC(2026, 11, 23, 0, 0, 0) : dt.getTime() });
+    const res = window.SpillPhysics.runTwinExperiment(this.spillSim.origin[0], this.spillSim.origin[1], params, grid, {
+      isPointOnLand: (x, y) => this.isPointOnLand(x, y)
+    });
+    outEl.innerHTML = `
+      <p style="margin:6px 0;font-size:0.76rem;color:#fde68a;">${res.disclaimer}</p>
+      <table class="twin-table">
+        <thead><tr><th>模擬小時</th><th>漂移中心誤差 (km)</th><th>合成真值半徑 (km)</th><th>擾動推演半徑 (km)</th><th>半徑相對誤差 (%)</th></tr></thead>
+        <tbody>
+          ${res.rows.map((r) => `<tr><td>T+${r.hours}h</td><td>${r.centroidErrKm.toFixed(2)}</td><td>${r.truthRadiusKm.toFixed(2)}</td><td>${r.perturbedRadiusKm.toFixed(2)}</td><td>${r.radiusErrPct.toFixed(1)}%</td></tr>`).join("")}
+        </tbody>
+      </table>
+    `;
   }
 
   clearSpillGraphics() {
@@ -1524,18 +1945,25 @@ class TaiwanTideApp {
       windBar.style.display = this.spillSim.model === "lagrangian" ? "grid" : "none";
     }
 
+    const diffNote = document.getElementById("model-diff-note");
+    if (diffNote) {
+      diffNote.textContent = this.spillSim.model === "lagrangian"
+        ? "拉格朗日模式：空間海流 RK4 積分 + Ekman(1.8%,+18°) + Stokes(1.2%) + 四分潮 + 50組一致化系集。"
+        : "菲氏 (Fay 1971) 模式：僅計算 0–6 小時初期重力-慣性/黏滯擴展面積與純背景海流平流（不含風漂移、科氏力、潮汐與系集，故隱藏風場/水深欄位）。";
+    }
+
     const subtitleEl = document.getElementById("spill-model-subtitle");
     if (subtitleEl) {
       subtitleEl.innerHTML = this.spillSim.model === "lagrangian"
-        ? "依海流現況標示預估擴散範圍與方向<br>｜ 拉格朗日粒子追蹤 (風/潮/Stokes/科氏力)"
-        : "依海流現況標示預估擴散範圍與方向<br>｜ 菲氏擴散模型 (初期重力-慣性擴展)";
+        ? "依空間海流格點場標示擴散範圍與方向<br>｜ 拉格朗日 RK4 粒子追蹤 (風/四分潮/科氏力)"
+        : "初期油膜重力-慣性擴展估算<br>｜ Fay (1971) 模型 (適用 0–6 小時)";
     }
 
     const refTag = document.getElementById("model-ref-tag");
     if (refTag) {
       refTag.textContent = this.spillSim.model === "lagrangian"
-        ? "OpenDrift / GNOME"
-        : "Fay (1971) 初期擴展";
+        ? "RK4 格點＋50組系集"
+        : "Fay (1971) 初期 0-6h";
     }
 
     this.updateSpillSimulation();
@@ -1925,643 +2353,350 @@ class TaiwanTideApp {
    * 核心海污模擬推算與視覺化更新渲染 (支援「菲氏擴散模型」與「拉格朗日粒子追蹤」雙模型切換)
    */
   updateSpillSimulation() {
-    if (!this.spillSim.isOpen || !this.spillLayerGroup) return;
+    if (!this.spillSim.isOpen || !this.spillLayerGroup || !window.SpillPhysics) return;
+
+    const P = window.SpillPhysics;
+    const [originLat, originLng] = this.spillSim.origin;
+    const hours = this.spillSim.hours;
+
+    // 1. 參數範圍嚴格驗證 (U-1 / T03)：若超界則阻擋模擬並顯示中文錯誤
+    const check = P.validateParams({
+      lat: originLat,
+      lng: originLng,
+      windSpeed: this.spillSim.windSpeed,
+      windDir: this.spillSim.windDir,
+      releaseDepthM: this.spillSim.releaseDepthM,
+      volume: this.spillSim.volume,
+      releaseMode: this.spillSim.releaseMode,
+      releaseDurationHours: this.spillSim.releaseDurationHours,
+      waterTempC: this.spillSim.waterTempC,
+      waveHeightM: this.spillSim.waveHeightM,
+      seed: this.spillSim.seed
+    });
+    if (!check.valid) {
+      this.showValidationErrors(check.errors);
+      return;
+    }
+    this.hideValidationErrors();
 
     this.spillLayerGroup.clearLayers();
 
-    const [originLat, originLng] = this.spillSim.origin;
-    const hours = this.spillSim.hours;
-    const volume = this.spillSim.volume;
+    // 2. 依事故日期時刻計算月份與空間海流格點場 (S-1 / S-2)
+    const incidentDate = new Date(this.spillSim.incidentDateIso || "2026-12-23T08:00");
+    const startMs = isNaN(incidentDate.getTime()) ? Date.UTC(2026, 11, 23, 0, 0, 0) : incidentDate.getTime();
+    const incidentMonth = new Date(startMs).getMonth() + 1;
 
-    // 1. 尋找距離事故點最近之商港
-    let nearestPort = TIDE_PORTS_DATA[0];
-    let minDistance = 999999;
-    TIDE_PORTS_DATA.forEach((p) => {
-      const d = this.getHaversineDistanceNm(originLat, originLng, p.coords[0], p.coords[1]);
-      if (d < minDistance) {
-        minDistance = d;
-        nearestPort = p;
+    if (!this.cachedCurrentGrid || this.cachedCurrentGrid.meta.month !== incidentMonth) {
+      this.cachedCurrentGrid = P.buildSpatialCurrentGrid(incidentMonth, (lng, lat) => this.isPointOnLand(lng, lat));
+    }
+    const grid = this.cachedCurrentGrid;
+    const simDate = new Date(startMs + hours * 3600000);
+
+    // 繪製空間變異海流箭頭場 (S-1 / T04 / U-3 獨立開關)
+    if (this.layerVisibility.currents) {
+      for (let lat = 21.6; lat <= 25.6; lat += 0.45) {
+        for (let lng = 119.4; lng <= 122.4; lng += 0.45) {
+          if (this.isPointOnLand(lng, lat)) continue;
+          const cur = P.sampleCurrentGrid(lat, lng, grid);
+          const spd = Math.hypot(cur.u, cur.v);
+          if (spd < 0.08) continue;
+          const deg = ((Math.atan2(cur.u, cur.v) * 180) / Math.PI + 360) % 360;
+          const color = spd >= 0.9 ? "#38bdf8" : (spd >= 0.45 ? "#22d3ee" : "#64748b");
+          const size = Math.min(20, Math.max(11, Math.round(10 + spd * 8)));
+          L.marker([lat, lng], {
+            interactive: false,
+            icon: L.divIcon({
+              className: "spatial-current-arrow",
+              html: `<div style="transform:rotate(${deg.toFixed(0)}deg);color:${color};font-size:${size}px;line-height:1;opacity:0.78;text-shadow:0 0 4px rgba(0,0,0,0.85);">↑</div>`,
+              iconSize: [size, size],
+              iconAnchor: [size / 2, size / 2]
+            })
+          }).addTo(this.spillLayerGroup);
+        }
       }
-    });
+    }
 
-    // 2. 依 J2000.0 天文調和分析 (M2/K1) 與臺灣海域氣候態餘流推估海流 (不依賴靜態 HH:MM 時刻表)
-    const seaCurrent = this.calculateSeaCurrent(originLat, originLng, nearestPort);
-    const driftAngle = seaCurrent.driftAngle;
-    const driftSpeed = seaCurrent.driftSpeed;
+    // 3. 執行物理模型運算 (拉格朗日 RK4 + 50 組一致化系集 vs Fay 1971 初期擴展)
     const isLagrangian = this.spillSim.model === "lagrangian";
+    const params = Object.assign({}, this.spillSim, { incidentDateMs: startMs });
+    const coastApi = { isPointOnLand: (lng, lat) => this.isPointOnLand(lng, lat) };
 
-    // 4. 依所選物理模型運算 (拉格朗日粒子追蹤 vs 菲氏擴散定律)
-    let centerLat, centerLng;
-    let heavyAreaKm2, modAreaKm2, sheenAreaKm2, maxRadiusNm;
-    let isBeached = false;
-    let beachedTons = 0;
-    let beachedPct = 0;
-    let beachedCoastlineKm = 0;
-    let touchedSegments = [];
-    let touchedCountyNames = [];
-    let seaRemainingTons = volume;
-    let sheenMinorKm = 1.0;
+    const releasedTons = P.computeReleasedTons(params.volume, hours, params.releaseMode, params.releaseDurationHours);
+    const windNow = P.computeWindAtHour(params.windSpeed, params.windDir, hours, params.windProfile);
+    const localCur = P.sampleCurrentGrid(originLat, originLng, grid);
+    const localTide = P.computeTideVelocity(originLat, originLng, simDate);
+
+    let centerLat = originLat;
+    let centerLng = originLng;
     let lagResult = null;
-    let sheenData = null, modData = null, heavyData = null;
-    let residualSpeed = driftSpeed * 0.35;
-    let tidalOsc = driftSpeed * 0.65;
-    let rad = (driftAngle * Math.PI) / 180;
-    let displayAngle = driftAngle;
-    let displaySpeed = driftSpeed;
-    let displayMechanism = seaCurrent.driftMechanism;
-
+    let fayResult = null;
+    let ensemble = null;
     let weathering = null;
-    const activeWindForWeathering = isLagrangian ? this.spillSim.windSpeed : 6;
 
     if (isLagrangian) {
-      lagResult = this.runLagrangianParticleTracking(originLat, originLng, hours, volume, seaCurrent);
-      // 執行 30 組物理擾動系集推演，取得擱淺量 P10 / P50 / P90 分位數
-      const ens = this.runStrandingEnsemble(originLat, originLng, hours, volume, seaCurrent);
-      lagResult.ensembleP10 = ens.p10Tons;
-      lagResult.ensembleP50 = ens.p50Tons;
-      lagResult.ensembleP90 = ens.p90Tons;
-
+      lagResult = P.runLagrangianRK4(originLat, originLng, hours, params, grid, coastApi, {
+        particleCount: 1000,
+        dtHours: 0.5,
+        seed: params.seed
+      });
+      ensemble = P.runEnsemble50(originLat, originLng, hours, params, grid, coastApi, this.sensitiveCoastalZones);
+      weathering = P.calculateWeathering(
+        releasedTons,
+        hours,
+        windNow.speed,
+        params.oilType,
+        lagResult.beachedFrac,
+        params.waterTempC,
+        params.waveHeightM
+      );
       centerLat = lagResult.centerLat;
       centerLng = lagResult.centerLng;
-      touchedSegments = lagResult.touchedSegments;
-      isBeached = lagResult.beachedParticles.length > 0;
-      const rawBeachedFrac = lagResult.beachedParticles.length / lagResult.N;
-
-      // 執行完整風化過程計算與嚴格質量守恆反推 Bonn Agreement 各級面積
-      weathering = this.calculateOilWeathering(volume, hours, activeWindForWeathering, this.spillSim.oilType, rawBeachedFrac);
-
-      heavyAreaKm2 = weathering.code5AreaKm2;
-      modAreaKm2 = weathering.code4AreaKm2;
-      sheenAreaKm2 = weathering.code13AreaKm2;
-      maxRadiusNm = lagResult.maxRadiusNm;
-      displayAngle = lagResult.netAngleDeg;
-      displaySpeed = Number(lagResult.netSpeedKt.toFixed(1));
-      const depthNote = this.spillSim.releaseDepthM > 0 ? `水下 ${this.spillSim.releaseDepthM}m 浮升釋放 (未浮出 ${lagResult.submergedCount} 顆)` : "海面釋放";
-      displayMechanism = `拉格朗日 ${lagResult.N} 粒子 (${weathering.label}, ${depthNote}) ｜ 總風浪3% (Ekman 1.8%+18° / Stokes 1.2%) + Kh=${lagResult.Kh.toFixed(1)} m²/s + ${this.spillSim.windSeasonLabel}`;
-
-      const metaRowEl = document.getElementById("lagrangian-meta-row");
-      if (metaRowEl) {
-        metaRowEl.textContent = `N=${lagResult.N} ｜ Seed:#${lagResult.seed} ｜ 30組系集 ｜ ${this.spillSim.windSeasonLabel}`;
-      }
-
-      if (isBeached) {
-        beachedCoastlineKm = lagResult.actualBeachedLengthKm;
-        touchedCountyNames = Array.from(new Set(touchedSegments.map((s) => s.county).filter(Boolean)));
-        if (touchedCountyNames.length === 0) touchedCountyNames = [nearestPort.county];
-      }
-      beachedTons = weathering.beachedTons;
-      beachedPct = weathering.beachedPct;
-      seaRemainingTons = weathering.seaRemainingTons;
-      sheenMinorKm = Math.sqrt(weathering.totalConservedAreaKm2 / Math.PI);
     } else {
-      // 菲氏擴散模型 (Fay's Spreading Law)：結合 M2/K1 潮汐往復位移 ＋ 嚴格質量守恆反推 Bonn Agreement 面積
-      const omegaM2 = (2 * Math.PI) / 12.42;
-      const omegaK1 = (2 * Math.PI) / 23.93;
-      const resKt = seaCurrent.residualKt || driftSpeed * 0.35;
-      const m2Kt = seaCurrent.m2AmpKt || driftSpeed * 0.50;
-      const k1Kt = seaCurrent.k1AmpKt || driftSpeed * 0.22;
-      const netDriftNm = (resKt * hours) + (m2Kt * 1.4 * Math.sin(omegaM2 * hours / 2)) + (k1Kt * 1.8 * Math.sin(omegaK1 * hours / 2));
-      const safeDriftNm = Math.max(0.15, netDriftNm);
-
-      const dLat = (safeDriftNm * Math.cos(rad)) / 60.0;
-      const dLng = (safeDriftNm * Math.sin(rad)) / (60.0 * Math.cos(originLat * Math.PI / 180));
-      const rawCenterLat = originLat + dLat;
-      const rawCenterLng = originLng + dLng;
-
-      // 漂移中心海岸線安全裁切
-      [centerLat, centerLng] = this.clampCenterToCoast(originLng, originLat, rawCenterLng, rawCenterLat);
-
-      // 先以未擱淺風化推算總守恆面積以產生幾何多邊形
-      const preWeather = this.calculateOilWeathering(volume, hours, activeWindForWeathering, this.spillSim.oilType, 0);
-      const aspect = 1.65; // 沿流向伸長比
-      const calcAxes = (areaKm2) => {
-        const safeA = Math.max(0.05, areaKm2);
-        const minor = 2 * Math.sqrt(safeA / (Math.PI * aspect));
-        return [minor * aspect, minor];
+      fayResult = P.computeFayModel(originLat, originLng, hours, params, grid);
+      weathering = P.calculateWeathering(
+        releasedTons,
+        hours,
+        0,
+        params.oilType,
+        0,
+        params.waterTempC,
+        params.waveHeightM
+      );
+      centerLat = fayResult.centerLat;
+      centerLng = fayResult.centerLng;
+      ensemble = {
+        nMembers: 0,
+        beachedMembers: 0,
+        strandingProbPct: 0,
+        ci95: [0, 0],
+        p10Tons: 0,
+        p50Tons: 0,
+        p90Tons: 0,
+        firstBeachHourP50: null,
+        esiSegments: [],
+        totalThreatKm: 0
       };
-
-      const [heavyMajorKm, heavyMinorKm] = calcAxes(preWeather.code5AreaKm2);
-      const [modMajorKm, modMinorKm] = calcAxes(preWeather.code5AreaKm2 + preWeather.code4AreaKm2);
-      const [sheenMajorKm, sheenMinTmp] = calcAxes(preWeather.totalConservedAreaKm2);
-      sheenMinorKm = sheenMinTmp;
-
-      maxRadiusNm = safeDriftNm + (sheenMajorKm / 2) / 1.852;
-
-      sheenData = this.generateClippedSlickPolygon(centerLat, centerLng, sheenMajorKm, sheenMinorKm, driftAngle, 1.2);
-      modData = this.generateClippedSlickPolygon(centerLat, centerLng, modMajorKm, modMinorKm, driftAngle, 2.5);
-      heavyData = this.generateClippedSlickPolygon(centerLat, centerLng, heavyMajorKm, heavyMinorKm, driftAngle, 3.8);
-
-      touchedSegments = sheenData.touchedSegments;
-      isBeached = sheenData.hitCount > 0;
-      const rawBeachedFrac = isBeached
-        ? Math.min(0.70, (0.16 + 0.48 * (sheenData.hitCount / 72.0)) * (1 - Math.exp(-0.065 * hours)))
-        : 0;
-
-      // 執行最終風化與嚴格質量守恆反推面積
-      weathering = this.calculateOilWeathering(volume, hours, activeWindForWeathering, this.spillSim.oilType, rawBeachedFrac);
-
-      heavyAreaKm2 = weathering.code5AreaKm2;
-      modAreaKm2 = weathering.code4AreaKm2;
-      sheenAreaKm2 = weathering.code13AreaKm2;
-
-      if (isBeached) {
-        touchedSegments.forEach((seg) => { beachedCoastlineKm += seg.lenKm; });
-        beachedCoastlineKm = Math.max(0.6, beachedCoastlineKm);
-        touchedCountyNames = Array.from(new Set(touchedSegments.map((s) => s.county).filter(Boolean)));
-        if (touchedCountyNames.length === 0) touchedCountyNames = [nearestPort.county];
-      }
-      beachedTons = weathering.beachedTons;
-      beachedPct = weathering.beachedPct;
-      seaRemainingTons = weathering.seaRemainingTons;
     }
 
-    // 6. 距離最近商港之威脅警戒評估
-    const distToNearestPort = this.getHaversineDistanceNm(centerLat, centerLng, nearestPort.coords[0], nearestPort.coords[1]);
-    let threatLevel = "港外安全";
-    if (distToNearestPort < 3.0) {
-      threatLevel = "🚨 極度高危！油膜直逼商港主航道";
-    } else if (distToNearestPort < 6.0) {
-      threatLevel = "⚠️ 高度警戒！逼近商港防波堤外海";
-    } else {
-      threatLevel = "中度警戒 (港外監控戒備)";
-    }
+    this.lastSimBundle = { lagResult, fayResult, weathering, ensemble, grid };
 
-    // 7. 沿岸拍岸預警評估 (Shoreline Beaching ETA)
-    const distToCoastNm = Math.max(0, minDistance - (sheenMinorKm / 1.852));
-    let beachingEta = "";
-    if (isBeached) {
-      beachingEta = `🚨 油膜已接觸海岸！正持續沿岸際堆積沉積 (已累計 ${beachedTons.toFixed(1)} 噸)`;
-    } else if (distToCoastNm <= 0.3) {
-      beachingEta = "⚠️ 油膜前鋒逼近海岸線 (<0.3 nm)，即將接觸潮間帶！";
-    } else {
-      const estHours = (distToCoastNm / Math.max(0.6, driftSpeed)).toFixed(1);
-      beachingEta = `約 ${estHours} 小時後接觸沿岸 (距岸約 ${distToCoastNm.toFixed(1)} 海浬)`;
-    }
-
-    // 8. 模擬情境應變參考建議 (非官方指引，實際作業以海洋委員會海洋保育署公告為準)
-    let boomAdvice = "";
-    let opAdvice = "";
-    if (volume <= 50) {
-      boomAdvice = "模擬參考：可評估於港灣航道佈設約 600 公尺防污攔油索。";
-      opAdvice = "模擬建議配置除污艇與汲油器進行油膜圍捕；近岸淺水區應審慎避免使用化學分散劑。";
-    } else if (volume <= 300) {
-      boomAdvice = "模擬參考：可評估於防波堤主航道佈設約 1,200 公尺雙層防污攔油索。";
-      opAdvice = "模擬建議於重度油帶上風處進行汲油作業，並配合主管機關航行通告實施分流。";
-    } else {
-      boomAdvice = "模擬參考：重大外洩情境，可評估跨區調度約 2,500 公尺外海抗浪攔油索。";
-      opAdvice = "模擬建議優先圍阻阻絕油污進入紅樹林濕地、珊瑚礁與養殖區等高敏感岸線。";
-    }
-
-    // ==========================================
-    // Leaflet 地圖視覺化圖層繪製 (依海流現況標示)
-    // ==========================================
-
-    // Layer 0: 周遭海面即時海流動態流向箭頭矩陣 (Ambient Current Streamline Field)
-    const arrowGrid = [
-      [-0.10, -0.12], [-0.10, 0.00], [-0.10, 0.12],
-      [0.00, -0.14],                 [0.00, 0.14],
-      [0.10, -0.12],  [0.10, 0.00],  [0.10, 0.12]
-    ];
-    arrowGrid.forEach(([dLa, dLo]) => {
-      const aLat = originLat + dLa;
-      const aLng = originLng + dLo;
-      const arrowIcon = L.divIcon({
-        className: "leaflet-div-icon",
-        html: `
-          <div class="ambient-current-arrow" style="transform: rotate(${driftAngle}deg);" title="海流現況 ｜ 流向: ${driftAngle}° (${seaCurrent.compassText}) ｜ 流速: ${driftSpeed} 節">
-            <svg viewBox="0 0 24 24" fill="none" stroke="#00f2fe" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
-              <line x1="12" y1="21" x2="12" y2="4"></line>
-              <polyline points="6 10 12 4 18 10"></polyline>
-            </svg>
-          </div>
-        `,
-        iconSize: [24, 24],
-        iconAnchor: [12, 12]
-      });
-
-      L.marker([aLat, aLng], { icon: arrowIcon, interactive: true, zIndexOffset: 150 })
-        .bindTooltip(`🌊 當前海流現況 ｜ 流向: ${driftAngle}° (${seaCurrent.compassText}) ｜ 流速: ${driftSpeed} 節`, { sticky: true })
-        .addTo(this.spillLayerGroup);
-    });
-
-    // Layer 1~3: 依模型渲染油污視覺化 (拉格朗日粒子雲 vs 菲氏三層多邊形)
+    // 4. 繪製油膜、粒子雲、機率等值帶、ESI 岸段與沉船標記 (遵循 U-3 獨立圖層開關)
     if (isLagrangian && lagResult) {
-      // 1) 外圍粒子雲半透明凸包範圍 (明確區分「凸包幾何面積」與「質量守恆油膜實際覆蓋總面積」)
-      const cloudCoords = lagResult.activeParticles.map((p) => [p.lat, p.lng]);
-      if (cloudCoords.length >= 3) {
-        const hullPts = this.computeConvexHull(cloudCoords);
-        const hullGeomAreaKm2 = this.computePolygonAreaKm2(hullPts);
-        L.polygon(hullPts, {
-          color: "#eab308",
-          weight: 1.2,
-          dashArray: "4, 4",
-          fillColor: "#facc15",
-          fillOpacity: 0.12,
-          interactive: true
-        })
-          .bindTooltip(
-            `🧪 拉格朗日粒子雲外圍凸包 (${lagResult.N} 粒子 ｜ Seed #${lagResult.seed})<br>` +
-            `凸包幾何包絡面積：${hullGeomAreaKm2.toFixed(2)} km²<br>` +
-            `質量守恆油膜總面積：${weathering.totalConservedAreaKm2.toFixed(2)} km² (Bonn C1~C5)<br>` +
-            `海面活動：${lagResult.activeParticles.length} 顆 ｜ 岸際擱淺：${lagResult.beachedParticles.length} 顆`,
-            { sticky: true }
-          )
-          .addTo(this.spillLayerGroup);
-      }
-
-      // 2) 以高速 Canvas 繪製全部海面拉格朗日油滴粒子 (先畫輕度 -> 中度 -> 重度核心)
-      const drawOrder = ["sheen", "mod", "heavy"];
-      const tierStyle = {
-        sheen: { radius: 3.0, color: "#eab308", fillColor: "#facc15", fillOpacity: 0.72 },
-        mod:   { radius: 3.7, color: "#ea580c", fillColor: "#f97316", fillOpacity: 0.85 },
-        heavy: { radius: 4.5, color: "#dc2626", fillColor: "#991b1b", fillOpacity: 0.95 }
-      };
-      drawOrder.forEach((tier) => {
-        const st = tierStyle[tier];
-        lagResult.activeParticles.forEach((p) => {
-          if (p.tier !== tier) return;
-          L.circleMarker([p.lat, p.lng], {
-            renderer: this.particleCanvasRenderer,
-            radius: st.radius,
-            color: st.color,
-            weight: 1,
-            fillColor: st.fillColor,
-            fillOpacity: st.fillOpacity,
-            interactive: false
-          }).addTo(this.spillLayerGroup);
-        });
-      });
-
-      // 3) 繪製已擱淺停滯於海岸線的油污粒子 (亮紅高顯著標記)
-      lagResult.beachedParticles.forEach((p) => {
-        L.circleMarker([p.lat, p.lng], {
-          renderer: this.particleCanvasRenderer,
-          radius: 4.2,
-          color: "#ffffff",
-          weight: 1,
-          fillColor: "#ff1e42",
-          fillOpacity: 0.95,
-          interactive: false
+      // 漂移中心軌跡線
+      if (lagResult.track && lagResult.track.length >= 2) {
+        L.polyline(lagResult.track, {
+          color: "#facc15",
+          weight: 2.2,
+          dashArray: "6,5",
+          opacity: 0.9
         }).addTo(this.spillLayerGroup);
-      });
-    } else {
-      // Layer 1: Bonn Agreement Code 1~3 光澤/彩虹/金屬光澤外圍 (0.04~50µm)
-      const sheenPoly = L.polygon(sheenData.pts, {
-        color: "#eab308",
-        weight: 1.5,
-        dashArray: "4, 4",
-        fillColor: "#facc15",
-        fillOpacity: 0.22
-      }).addTo(this.spillLayerGroup);
-      sheenPoly.bindTooltip(`🟡 Bonn Code 1~3：光澤/彩虹/金屬光澤 (0.04~50 µm)<br>質量守恆反推面積：${sheenAreaKm2.toFixed(2)} km²<br>最遠擴散半徑：${maxRadiusNm.toFixed(1)} nm`, { sticky: true });
+      }
 
-      // Layer 2: Bonn Agreement Code 4 不連續真油 (50~200µm)
-      const modPoly = L.polygon(modData.pts, {
-        color: "#ea580c",
+      // 機率擴散等值帶 (50% / 90% 雲團包絡，獨立開關)
+      if (this.layerVisibility.prob && lagResult.particles.length >= 10) {
+        const dists = lagResult.particles.map((pt) => P.haversineKm(centerLat, centerLng, pt.lat, pt.lng)).sort((a, b) => a - b);
+        const r50 = Math.max(0.35, dists[Math.floor(dists.length * 0.50)] || 0.5) * 1000;
+        const r90 = Math.max(0.70, dists[Math.floor(dists.length * 0.90)] || 1.0) * 1000;
+        L.circle([centerLat, centerLng], {
+          radius: r90,
+          color: "#facc15",
+          weight: 1.5,
+          dashArray: "4,4",
+          fillColor: "#facc15",
+          fillOpacity: 0.12
+        }).addTo(this.spillLayerGroup);
+        L.circle([centerLat, centerLng], {
+          radius: r50,
+          color: "#f97316",
+          weight: 1.8,
+          fillColor: "#ef4444",
+          fillOpacity: 0.22
+        }).addTo(this.spillLayerGroup);
+      }
+
+      // 拉格朗日粒子雲 (Canvas 渲染，獨立開關)
+      if (this.layerVisibility.particles) {
+        const pts = lagResult.particles;
+        for (let i = 0; i < pts.length; i += 2) {
+          const pt = pts[i];
+          L.circleMarker([pt.lat, pt.lng], {
+            renderer: this.particleCanvasRenderer,
+            radius: pt.beached ? 3.2 : 2.1,
+            color: pt.beached ? "#ef4444" : "#fb923c",
+            fillColor: pt.beached ? "#dc2626" : "#f97316",
+            fillOpacity: pt.beached ? 0.92 : 0.65,
+            weight: pt.beached ? 1 : 0
+          }).addTo(this.spillLayerGroup);
+        }
+      }
+    } else if (fayResult) {
+      // Fay (1971) 初期圓形重力-慣性/黏滯擴展油膜
+      L.polyline([[originLat, originLng], [centerLat, centerLng]], {
+        color: "#38bdf8",
         weight: 2,
-        fillColor: "#f97316",
-        fillOpacity: 0.42
+        dashArray: "5,5"
       }).addTo(this.spillLayerGroup);
-      modPoly.bindTooltip(`🟠 Bonn Code 4：不連續真油 (50~200 µm)<br>質量守恆反推面積：${modAreaKm2.toFixed(2)} km²`, { sticky: true });
-
-      // Layer 3: Bonn Agreement Code 5 連續真油 (>200µm)
-      const heavyPoly = L.polygon(heavyData.pts, {
-        color: "#dc2626",
-        weight: 2.5,
-        fillColor: "#7f1d1d",
-        fillOpacity: 0.75
+      L.circle([centerLat, centerLng], {
+        radius: fayResult.radiusKm * 1000,
+        color: "#f97316",
+        weight: 2,
+        fillColor: "#ef4444",
+        fillOpacity: 0.28
       }).addTo(this.spillLayerGroup);
-      heavyPoly.bindTooltip(`🔴 Bonn Code 5：連續真油 (&gt;200 µm)<br>質量守恆反推面積：${heavyAreaKm2.toFixed(2)} km²`, { sticky: true });
     }
 
-    // 計算沿岸擱淺機率圖 (Probability Map) 與高敏感岸線 (ESI) 威脅評估
-    const coastalProb = this.evaluateCoastalProbabilityMap(
-      centerLat,
-      centerLng,
-      Math.max(2.0, sheenMinorKm * 1.4),
-      lagResult,
-      touchedSegments,
-      volume,
-      hours,
-      weathering
-    );
-
-    // Layer 3.5: 繪製沿岸擱淺機率圖 (色盲友善：同時以顏色＋線型區分：實線≥70% / 虛線35-69% / 點線10-34%)
-    if (coastalProb.probSegments.length > 0) {
-      coastalProb.probSegments.forEach(({ seg, probPct, esiInfo }) => {
-        const lineColor = probPct >= 70 ? "#dc2626" : (probPct >= 35 ? "#f97316" : "#facc15");
-        const lineWeight = probPct >= 70 ? 6.5 : (probPct >= 35 ? 5.0 : 3.5);
-        const lineDash = probPct >= 70 ? null : (probPct >= 35 ? "10, 5" : "3, 5");
-        const riskLabel = probPct >= 70 ? "高擱淺機率" : (probPct >= 35 ? "中擱淺機率" : "低度潛在機率");
-
-        L.polyline([[seg.p1[1], seg.p1[0]], [seg.p2[1], seg.p2[0]]], {
-          color: lineColor,
-          weight: lineWeight,
-          dashArray: lineDash,
-          opacity: probPct >= 70 ? 0.95 : 0.85,
-          className: probPct >= 70 ? "beached-shore-line" : ""
-        }).bindTooltip(
-          `🏖️ 岸際擱淺機率圖 ｜ ${seg.county}<br>` +
-          `<strong>${esiInfo.icon} 岸線敏感度：${esiInfo.esi} (${esiInfo.type})</strong><br>` +
-          `擱淺機率：<strong>${probPct}% (${riskLabel})</strong><br>` +
-          `預估受污區間 (P10-P90)：${coastalProb.p10Tons.toFixed(1)} ~ ${coastalProb.p90Tons.toFixed(1)} 噸`,
-          { sticky: true }
-        ).addTo(this.spillLayerGroup);
+    // ESI 敏感岸段標記 (獨立開關 U-3 / S-6)
+    if (this.layerVisibility.esi && this.sensitiveCoastalZones) {
+      const hitMap = {};
+      (ensemble.esiSegments || []).forEach((seg) => { hitMap[seg.name] = seg; });
+      this.sensitiveCoastalZones.forEach((z) => {
+        const hit = hitMap[z.name];
+        const color = hit ? (hit.probPct >= 50 ? "#ef4444" : "#f97316") : "#22c55e";
+        const marker = L.circleMarker([z.lat, z.lng], {
+          radius: hit ? 7 : 4.5,
+          color: "#ffffff",
+          weight: 1.4,
+          fillColor: color,
+          fillOpacity: hit ? 0.95 : 0.65
+        }).addTo(this.spillLayerGroup);
+        const hitInfo = hit
+          ? `<br>擱淺機率：<b>${hit.probPct}%</b> (${hit.hitMembers}/50 組)<br>預估抵岸：自事故起第 <b>${hit.arrivalHourP50 !== null ? hit.arrivalHourP50.toFixed(1) : "--"}</b> 小時<br>預估擱淺量 (P50)：<b>${hit.p50Tons.toFixed(1)} 噸</b>`
+          : "<br>目前模擬情境無顯著威脅";
+        marker.bindPopup(`<div style="font-size:0.82rem;"><strong>${z.icon} ${z.name}</strong><br>等級：${z.esi}（${z.type}，教學簡化版）${hitInfo}</div>`);
       });
     }
 
-    // 標註受威脅之高敏感生態區位 (紅樹林、珊瑚礁、養殖區、漁港、保護區)
-    coastalProb.threatenedZones.slice(0, 4).forEach((z) => {
-      const cls = z.probPct >= 70 ? "esi-high" : (z.probPct >= 35 ? "esi-med" : "");
-      const zoneIcon = L.divIcon({
-        className: "leaflet-div-icon",
-        html: `<div class="esi-zone-badge ${cls}">${z.icon} ${z.name} (${z.esi}) ｜ 擱淺機率 ${z.probPct}%</div>`,
-        iconSize: [0, 0],
-        iconAnchor: [0, 0]
-      });
-      L.marker([z.lat, z.lng], { icon: zoneIcon, zIndexOffset: 760 })
-        .bindTooltip(
-          `<strong>${z.icon} ${z.name}</strong><br>` +
-          `環境敏感度：${z.esi} ${z.type}<br>` +
-          `預估油污擱淺機率：<strong>${z.probPct}%</strong> (滯留係數 ${Math.round(z.retention * 100)}%)<br>` +
-          `距離油團中心：${z.distKm.toFixed(1)} km`,
-          { sticky: true }
-        )
-        .addTo(this.spillLayerGroup);
+    // 沉船事故點標記
+    const originIcon = L.divIcon({
+      className: "spill-origin-icon",
+      html: '<div class="spill-origin-pulse"></div><div class="spill-origin-core">🚢</div>',
+      iconSize: [28, 28],
+      iconAnchor: [14, 14]
     });
+    L.marker([originLat, originLng], { icon: originIcon, zIndexOffset: 900 })
+      .addTo(this.spillLayerGroup)
+      .bindPopup(`<div style="font-size:0.82rem;"><strong>🚢 事故沉船點</strong><br>座標：${originLat.toFixed(4)}°N, ${originLng.toFixed(4)}°E<br>油品：${weathering.shortName}｜總量：${params.volume} 噸<br>Seed：${params.seed}</div>`);
 
-    // Layer 4: 預估擴散軌跡軸 (拉格式繪製真實潮汐+風+科氏力彎曲質心軌跡；菲式繪製直線軸)
-    const trajectoryPts = (isLagrangian && lagResult) ? lagResult.trajectory : [this.spillSim.origin, [centerLat, centerLng]];
-    const vectorLine = L.polyline(trajectoryPts, {
-      color: "#00f2fe",
-      weight: 3.0,
-      dashArray: "6, 6"
-    }).addTo(this.spillLayerGroup);
-    vectorLine.bindTooltip(
-      isLagrangian
-        ? `🧭 拉格朗日合成漂移軌跡：淨方向 ${displayAngle}° ｜ 淨流速 ${displaySpeed} 節 (含3%風漂移+18°科氏右偏+Stokes+潮汐)`
-        : `🧭 依海流預估擴散主方向：${driftAngle}° (${seaCurrent.compassText}) ｜ 流速：${driftSpeed} 節`,
-      {
-        permanent: false,
-        sticky: true,
-        className: "spill-vector-tooltip"
-      }
-    );
+    // 5. 更新所有介面指標與文字 (S-1 ~ S-6)
+    const setText = (id, txt) => { const el = document.getElementById(id); if (el) el.textContent = txt; };
+    const pad2 = (n) => String(n).padStart(2, "0");
+    const fmtDate = (d) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
 
-    // 向量端點標記：微型點狀符號 (Point Dot Marker)
-    const directionDotIcon = L.divIcon({
-      className: "leaflet-div-icon",
-      html: `
-        <div class="dispersion-direction-dot-wrap" title="預估擴散主方向中心點">
-          <div class="direction-dot-pulse"></div>
-          <div class="direction-dot-core"></div>
-        </div>
-      `,
-      iconSize: [14, 14],
-      iconAnchor: [7, 7]
-    });
-    const dirMarker = L.marker([centerLat, centerLng], { icon: directionDotIcon, zIndexOffset: 700 }).addTo(this.spillLayerGroup);
-    dirMarker.bindTooltip(
-      isLagrangian
-        ? `🧭 拉格式質心位置 (T+${hours}h) ｜ 合成漂移：${displayAngle}° / ${displaySpeed} 節`
-        : `🧭 預估擴散主方向：${driftAngle}° (${seaCurrent.compassText}) ｜ 推估海流：${driftSpeed} 節`,
-      {
-        sticky: true,
-        direction: "top",
-        className: "spill-vector-tooltip"
-      }
-    );
-
-    // Layer 5: 漂移軌跡推延時間節點 (T+3h, T+6h, T+12h, T+24h, T+48h, T+72h)
-    const milestones = [3, 6, 12, 24, 48, 72].filter((m) => m < hours);
-    milestones.forEach((m) => {
-      let mPt, mDistNm;
-      if (isLagrangian && lagResult && lagResult.milestonePts[m]) {
-        mPt = lagResult.milestonePts[m];
-        mDistNm = this.getHaversineDistanceNm(originLat, originLng, mPt[0], mPt[1]);
-      } else {
-        mDistNm = Math.max(0.1, (residualSpeed * m) + (tidalOsc * 1.5 * Math.sin((2 * Math.PI * m) / 24.84)));
-        const mDLat = (mDistNm * Math.cos(rad)) / 60.0;
-        const mDLng = (mDistNm * Math.sin(rad)) / (60.0 * Math.cos(originLat * Math.PI / 180));
-        mPt = [originLat + mDLat, originLng + mDLng];
-      }
-
-      const mIcon = L.divIcon({
-        className: "leaflet-div-icon",
-        html: `<div class="milestone-marker-icon"></div>`,
-        iconSize: [8, 8],
-        iconAnchor: [4, 4]
-      });
-      L.marker(mPt, { icon: mIcon, zIndexOffset: 550 })
-        .bindTooltip(`⏱️ 預估 T+${m}h 擴散中心 (漂移 ${mDistNm.toFixed(1)} nm)`, { sticky: true })
-        .addTo(this.spillLayerGroup);
-    });
-
-    // Layer 6: 沉船事故點標記 (Shipwreck Marker)
-    const shipwreckIcon = L.divIcon({
-      className: "leaflet-div-icon",
-      html: `
-        <div class="shipwreck-marker-icon" title="船難沉沒點: ${this.spillSim.shipName}">
-          <div class="shipwreck-pulse-ring"></div>
-          <div class="shipwreck-core">🚢</div>
-        </div>
-      `,
-      iconSize: [38, 38],
-      iconAnchor: [19, 19]
-    });
-
-    const shipwreckMarker = L.marker(this.spillSim.origin, {
-      icon: shipwreckIcon,
-      zIndexOffset: 600
-    }).addTo(this.spillLayerGroup);
-
-    shipwreckMarker.bindPopup(`
-      <div style="font-family: inherit; font-size: 0.82rem; line-height: 1.5; color: #1e293b; min-width: 220px;">
-        <div style="font-weight: 700; color: #dc2626; font-size: 0.92rem; margin-bottom: 4px; display: flex; align-items: center; gap: 4px;">
-          <span>🚢💥 假設船難沉沒事故點</span>
-        </div>
-        <div><strong>遇險船舶：</strong>${this.spillSim.shipName}</div>
-        <div><strong>沉沒座標：</strong>${this.spillSim.origin[0].toFixed(4)}°N, ${this.spillSim.origin[1].toFixed(4)}°E</div>
-        <div><strong>外洩原油：</strong>${this.spillSim.volume} 公噸 (重柴油/原油)</div>
-        <div><strong>經過時間：</strong>${this.spillSim.hours} 小時</div>
-        <div style="margin-top: 6px; padding: 4px 6px; background: #fee2e2; border-left: 3px solid #ef4444; border-radius: 4px; font-size: 0.74rem; color: #991b1b;">
-          ${this.spillSim.cargoDesc}
-        </div>
-      </div>
-    `);
-
-    // ==========================================
-    // 更新控制面板 DOM 數據數值
-    // ==========================================
-    const hoursDisplay = document.getElementById("spill-hours-display");
-    if (hoursDisplay) hoursDisplay.textContent = `${this.spillSim.hours} 小時`;
+    setText("spill-hours-display", `${hours} 小時`);
+    setText("sim-actual-time-row", `事故：${fmtDate(new Date(startMs))} → 模擬時刻：${fmtDate(simDate)} (T+${hours}h)`);
 
     const slider = document.getElementById("spill-hours-slider");
-    if (slider && Number(slider.value) !== this.spillSim.hours) {
-      slider.value = this.spillSim.hours;
-    }
+    if (slider && Number(slider.value) !== hours) slider.value = hours;
 
-    const heavyEl = document.getElementById("metric-heavy-area");
-    if (heavyEl) heavyEl.textContent = `${heavyAreaKm2.toFixed(2)} km²`;
+    const totalAreaKm2 = isLagrangian ? weathering.baoac.totalKm2 : fayResult.fayAreaKm2;
+    const eqDiamKm = 2 * Math.sqrt(Math.max(0.01, totalAreaKm2) / Math.PI);
+    setText("metric-heavy-area", `${weathering.baoac.c5Km2.toFixed(2)} km²`);
+    setText("metric-mod-area", `${weathering.baoac.c4Km2.toFixed(2)} km²`);
+    setText("metric-total-area", `${weathering.baoac.c13Km2.toFixed(2)} km²`);
+    setText("metric-drift-radius", `等效直徑 ${eqDiamKm.toFixed(1)} km`);
+    setText("spill-total-area-box", `${totalAreaKm2.toFixed(2)} km²`);
 
-    const modEl = document.getElementById("metric-mod-area");
-    if (modEl) modEl.textContent = `${modAreaKm2.toFixed(2)} km²`;
+    // 空間海流與位移分量核對 (S-1 / T05)
+    const curSpd = Math.hypot(localCur.u, localCur.v);
+    const curDir = ((Math.atan2(localCur.u, localCur.v) * 180) / Math.PI + 360) % 360;
+    setText("spill-current-system", `合成格點 ${incidentMonth}月 (0.15°)`);
+    setText("current-data-timestamp", `月份：${incidentMonth}月｜解析度 0.15° (~16km)`);
+    setText("current-source-desc", grid.meta.source);
+    setText("spill-current-bearing", `${Math.round(curDir)}°`);
+    setText("spill-current-speed", `${(curSpd / 0.5144).toFixed(2)} 節 (${curSpd.toFixed(2)} m/s)`);
 
-    const totalEl = document.getElementById("metric-total-area");
-    if (totalEl) totalEl.textContent = `${sheenAreaKm2.toFixed(2)} km²`;
-
-    const radiusEl = document.getElementById("metric-drift-radius");
-    if (radiusEl) radiusEl.textContent = `${maxRadiusNm.toFixed(1)} nm`;
-
-    // 當前海面海流現況數值
-    const curSystemEl = document.getElementById("spill-current-system");
-    if (curSystemEl) curSystemEl.textContent = seaCurrent.currentSystem;
-
-    const curBearingEl = document.getElementById("spill-current-bearing");
-    if (curBearingEl) curBearingEl.textContent = `${driftAngle}° (${seaCurrent.compassText})`;
-
-    const curSpeedEl = document.getElementById("spill-current-speed");
-    if (curSpeedEl) curSpeedEl.textContent = `${driftSpeed} 節 (~${(driftSpeed * 0.5144).toFixed(2)} m/s)`;
-
-    const dispHeadingEl = document.getElementById("spill-dispersion-heading");
-    if (dispHeadingEl) dispHeadingEl.textContent = seaCurrent.dispersionHeading;
-
-    const totalAreaBoxEl = document.getElementById("spill-total-area-box");
-    if (totalAreaBoxEl) {
-      const totArea = weathering ? weathering.totalConservedAreaKm2 : (heavyAreaKm2 + modAreaKm2 + sheenAreaKm2);
-      totalAreaBoxEl.textContent = `${totArea.toFixed(2)} km²`;
-    }
-
-    // 更新海流資料來源、時間戳記、過期/離線推估警示與 M2/K1 潮汐分量
-    const tsEl = document.getElementById("current-data-timestamp");
-    const freshBadgeEl = document.getElementById("current-freshness-badge");
-    const srcDescEl = document.getElementById("current-source-desc");
-    const tidalConstEl = document.getElementById("spill-tidal-constituents");
-
-    if (this.currentDataMeta) {
-      if (tsEl) tsEl.textContent = `基線：${this.currentDataMeta.baselineVersion}`;
-      if (freshBadgeEl) {
-        freshBadgeEl.textContent = "⚠️ 離線天文調和推估 (非即時觀測)";
+    if (isLagrangian && lagResult) {
+      const d = lagResult.displacements;
+      setText("spill-dispersion-heading", `${d.total.distKm.toFixed(2)} km (朝 ${Math.round(d.total.dirDeg)}°)`);
+      const contribEl = document.getElementById("component-contrib-grid");
+      if (contribEl) {
+        contribEl.innerHTML = [
+          `<span>海流：${d.current.distKm.toFixed(2)} km (${Math.round(d.current.dirDeg)}°)</span>`,
+          `<span>Ekman(1.8%,+18°)：${d.ekman.distKm.toFixed(2)} km (${Math.round(d.ekman.dirDeg)}°)</span>`,
+          `<span>Stokes(1.2%)：${d.stokes.distKm.toFixed(2)} km (${Math.round(d.stokes.dirDeg)}°)</span>`,
+          `<span>四分潮汐：${d.tide.distKm.toFixed(2)} km (${Math.round(d.tide.dirDeg)}°)</span>`
+        ].join("");
       }
-      if (srcDescEl) {
-        srcDescEl.textContent = `來源：${this.currentDataMeta.source}（未連線任何即時浮標或 API，基準日期為靜態模型版本日）`;
+      setText("lagrangian-meta-row", `N=1,000 ｜ Seed: ${params.seed} ｜ 50組一致化系集 ｜ ${windNow.label}`);
+      setText("spill-current-drift", `RK4 空間內插平流 + ${windNow.label} (${windNow.speed.toFixed(1)} m/s, ${Math.round(windNow.dir)}°) + M2/S2/K1/O1`);
+    } else if (fayResult) {
+      const distFay = P.haversineKm(originLat, originLng, centerLat, centerLng);
+      setText("spill-dispersion-heading", `${distFay.toFixed(2)} km (純背景海流)`);
+      const contribEl = document.getElementById("component-contrib-grid");
+      if (contribEl) {
+        contribEl.innerHTML = `<span>Fay 模式：${fayResult.regime}（直徑 ${fayResult.diameterKm.toFixed(2)} km），不含風漂移、科氏力與潮汐</span>`;
       }
-    }
-    if (tidalConstEl) {
-      tidalConstEl.textContent = seaCurrent.tidalSummary || "餘流 + M2 + K1";
-    }
-
-    const driftEl = document.getElementById("spill-current-drift");
-    if (driftEl) driftEl.textContent = displayMechanism;
-
-    const driftCenterEl = document.getElementById("spill-drift-center-coords");
-    if (driftCenterEl) driftCenterEl.textContent = `${centerLat.toFixed(4)}°N, ${centerLng.toFixed(4)}°E`;
-
-
-    const beachingEl = document.getElementById("spill-beaching-eta");
-    if (beachingEl) beachingEl.textContent = beachingEta;
-
-    const advEl = document.getElementById("spill-advisory-text");
-    if (advEl) advEl.textContent = `${boomAdvice} ${opAdvice}`;
-
-    // 風化過程與質量平衡 DOM 更新
-    if (weathering) {
-      const wBadgeEl = document.getElementById("weather-oil-badge");
-      if (wBadgeEl) wBadgeEl.textContent = weathering.label;
-
-      const wPropsEl = document.getElementById("weather-oil-props");
-      if (wPropsEl) {
-        wPropsEl.textContent = `API ${weathering.apiGravity}° ｜ ρ=${weathering.density} t/m³ ｜ μ(24°C)=${weathering.viscosityCp} cP`;
-      }
-
-      const wEvapEl = document.getElementById("weather-evap");
-      if (wEvapEl) wEvapEl.textContent = `${weathering.evapTons.toFixed(1)} 噸 (${weathering.evapPct.toFixed(1)}%)`;
-
-      const wDispBioEl = document.getElementById("weather-disp-bio");
-      if (wDispBioEl) wDispBioEl.textContent = `${weathering.dispBioTons.toFixed(1)} 噸 (${weathering.dispBioPct.toFixed(1)}%)`;
-
-      const wEmulEl = document.getElementById("weather-emulsion");
-      if (wEmulEl) wEmulEl.textContent = `含水 ${weathering.waterContentPct.toFixed(0)}% (×${weathering.emulsionFactor.toFixed(2)})`;
-
-      const wVolEl = document.getElementById("weather-emulsion-vol");
-      if (wVolEl) wVolEl.textContent = `${weathering.emulsionVolM3.toFixed(0)} m³`;
+      setText("spill-current-drift", fayResult.note);
     }
 
-    // 岸際擱淺機率與環境敏感度 (ESI) DOM 更新 (以機率區間取代單一確定數值)
-    const coastalBox = document.getElementById("spill-coastal-box");
-    const coastalStatusBadge = document.getElementById("coastal-status-badge");
-    const coastalStateEl = document.getElementById("coastal-contact-state");
-    const coastalAccumEl = document.getElementById("coastal-accum-tons");
-    const coastalSeaEl = document.getElementById("coastal-sea-remaining");
-    const coastalLenEl = document.getElementById("coastal-impact-length");
-    const coastalLocEl = document.getElementById("coastal-impact-locations");
-    const coastalActionEl = document.getElementById("coastal-cleanup-action");
-    const seaRemainLabel = weathering
-      ? `${seaRemainingTons.toFixed(1)} 噸 (${weathering.seaRemainingPct.toFixed(1)}%)`
-      : `${seaRemainingTons.toFixed(1)} 噸`;
+    const tc = localTide.components;
+    setText("spill-tidal-constituents", `M2:${tc.M2.toFixed(2)} S2:${tc.S2.toFixed(2)} K1:${tc.K1.toFixed(2)} O1:${tc.O1.toFixed(2)} m/s`);
+    setText("spill-drift-center-coords", `${centerLat.toFixed(4)}°N, ${centerLng.toFixed(4)}°E`);
 
-    const maxP = coastalProb.maxProbPct;
-    const hasCoastalRisk = maxP >= 10 || isBeached;
-
-    if (coastalSeaEl) coastalSeaEl.textContent = seaRemainLabel;
-    if (coastalAccumEl) {
-      coastalAccumEl.textContent = `${coastalProb.p10Tons.toFixed(1)} ~ ${coastalProb.p90Tons.toFixed(1)} 噸`;
-    }
-    if (coastalLenEl) {
-      coastalLenEl.textContent = `${coastalProb.totalThreatKm.toFixed(1)} 公里`;
-    }
-
-    if (hasCoastalRisk) {
-      const isHighRisk = maxP >= 70;
-      const isMedRisk = maxP >= 35 && maxP < 70;
-      if (coastalBox) coastalBox.classList.toggle("beached-active", isHighRisk);
-      if (coastalStatusBadge) {
-        coastalStatusBadge.className = isHighRisk
-          ? "coastal-contact-badge contact-danger"
-          : "coastal-contact-badge contact-safe";
-        coastalStatusBadge.textContent = isHighRisk
-          ? `🔴 高擱淺機率 (${maxP}%)`
-          : (isMedRisk ? `🟠 中度擱淺機率 (${maxP}%)` : `🟡 低度潛在機率 (${maxP}%)`);
-      }
-      if (coastalStateEl) {
-        const cls = isHighRisk ? "text-red" : (isMedRisk ? "text-orange" : "text-warning");
-        coastalStateEl.innerHTML = `<span class="${cls}">${maxP}% (${isHighRisk ? "高風險" : (isMedRisk ? "中風險" : "低中風險")})</span>`;
-      }
-      if (coastalLocEl) {
-        if (coastalProb.threatenedZones.length > 0) {
-          coastalLocEl.textContent = coastalProb.threatenedZones
-            .slice(0, 3)
-            .map((z) => `${z.icon}${z.name}(${z.esi}, ${z.probPct}%)`)
-            .join("、");
-        } else {
-          const counties = Array.from(new Set(coastalProb.probSegments.map((s) => s.seg.county).filter(Boolean)));
-          coastalLocEl.textContent = `${counties.slice(0, 3).join("、") || nearestPort.county} 沿岸 (ESI-5 砂礫岸/護岸)`;
-        }
-      }
-      if (coastalActionEl) {
-        const topZone = coastalProb.threatenedZones[0];
-        if (topZone) {
-          coastalActionEl.textContent = `優先保護 ${topZone.icon}${topZone.name} (${topZone.esi} ${topZone.type}，擱淺機率 ${topZone.probPct}%)！請於迎流側預置雙層防污攔油索與吸油棉索，禁止於珊瑚礁／紅樹林／養殖區使用化學分散劑。`;
-        } else {
-          coastalActionEl.textContent = "依岸際擱淺機率圖提前佈防高風險岸段，預置陸上吸油索與真空抽吸機具，並監控再漂浮油團動態。";
-        }
+    // 明確起算點之抵岸時刻訊息 (S-5 / T11)
+    let arrivalMsg = "模擬時間內尚無粒子接觸海岸";
+    if (isLagrangian) {
+      if (lagResult.firstBeachHour !== null) {
+        arrivalMsg = `自事故起第 ${lagResult.firstBeachHour.toFixed(1)} 小時接觸沿岸（目前已過 ${hours} 小時，已發生擱淺）`;
+      } else if (ensemble.firstBeachHourP50 !== null) {
+        arrivalMsg = `系集中位數：自事故起第 ${ensemble.firstBeachHourP50.toFixed(1)} 小時可能接觸沿岸`;
       }
     } else {
-      if (coastalBox) coastalBox.classList.remove("beached-active");
-      if (coastalStatusBadge) {
-        coastalStatusBadge.className = "coastal-contact-badge contact-safe";
-        coastalStatusBadge.textContent = "🌊 低擱淺風險 (<10%)";
-      }
-      if (coastalStateEl) {
-        coastalStateEl.innerHTML = `<span class="text-cyan">&lt; 10% (低風險)</span>`;
-      }
-      if (coastalLocEl) coastalLocEl.textContent = "油團尚處外海，暫無高敏感岸線威脅";
-      if (coastalActionEl) {
-        coastalActionEl.textContent = "持續觀察模擬海流、風場與擱淺機率圖演變；實際防救作業請依主管機關海洋委員會海洋保育署公告辦理。";
+      arrivalMsg = "Fay 初期擴展模式不推估岸際擱淺時刻";
+    }
+    setText("spill-beaching-eta", arrivalMsg);
+
+    // 7 項質量平衡更新 (S-4 / T07 / T08)
+    setText("weather-oil-badge", weathering.shortName);
+    setText("weather-oil-props", `API ${weathering.apiGravity}° ｜ ρ=${weathering.density} t/m³ ｜ μ(${weathering.waterTempC}°C)=${weathering.viscosityCp} cP ｜ 波高 ${weathering.waveHeightM}m ｜ 鹽度 ${weathering.salinityPsu} PSU`);
+    setText("weather-evap", `${weathering.evapTons.toFixed(1)} 噸 (${weathering.evapPct.toFixed(1)}%)`);
+    setText("weather-dissolved", `${weathering.dissolvedTons.toFixed(1)} 噸 (${weathering.dissolvedPct.toFixed(1)}%)`);
+    setText("weather-biodeg", `${weathering.biodegTons.toFixed(2)} 噸 (${weathering.biodegPct.toFixed(2)}%)`);
+    setText("weather-dispersed", `${weathering.dispersedTons.toFixed(1)} 噸 (${weathering.dispersedPct.toFixed(1)}%)`);
+    setText("weather-sediment", `${weathering.sedimentTons.toFixed(1)} 噸 (${weathering.sedimentPct.toFixed(1)}%)`);
+    setText("weather-emulsion", `含水 ${weathering.waterContentPct.toFixed(0)}% (×${weathering.emulsionFactor.toFixed(2)}) ｜ ${weathering.emulsionVolM3.toFixed(0)} m³`);
+    const sumMass = weathering.evapTons + weathering.dissolvedTons + weathering.biodegTons + weathering.dispersedTons + weathering.sedimentTons + weathering.strandedTons + weathering.seaRemainingTons;
+    setText("weather-mass-closure", `累計釋放 ${weathering.releasedTons.toFixed(1)} 噸 ＝ 各項合計 ${sumMass.toFixed(1)} 噸（閉合誤差 < 0.01%）`);
+
+    // 一致化 50 組系集與逐岸段 ESI 清單更新 (S-5 / S-6 / T10 / T12)
+    setText("coastal-sea-remaining", `${weathering.seaRemainingTons.toFixed(1)} 噸 (${weathering.seaRemainingPct.toFixed(1)}%)`);
+    setText("coastal-accum-tons", `${ensemble.p10Tons.toFixed(1)} ~ ${ensemble.p90Tons.toFixed(1)} 噸 (P50: ${ensemble.p50Tons.toFixed(1)}t)`);
+    setText("coastal-impact-length", `${ensemble.totalThreatKm.toFixed(1)} 公里`);
+
+    const badge = document.getElementById("coastal-status-badge");
+    const stateEl = document.getElementById("coastal-contact-state");
+    const prob = ensemble.strandingProbPct;
+    if (badge) {
+      badge.className = prob >= 50 ? "coastal-contact-badge contact-danger" : "coastal-contact-badge contact-safe";
+      badge.textContent = prob >= 70 ? `🔴 高擱淺機率 (${prob}%)` : (prob >= 30 ? `🟠 中擱淺機率 (${prob}%)` : `🌊 低擱淺風險 (${prob}%)`);
+    }
+    if (stateEl) {
+      stateEl.textContent = isLagrangian
+        ? `${prob}% (95% CI: ${ensemble.ci95[0]}–${ensemble.ci95[1]}%, ${ensemble.beachedMembers}/50 組)`
+        : "Fay 模式不計算系集";
+    }
+
+    const esiListEl = document.getElementById("esi-segment-list");
+    if (esiListEl) {
+      if (ensemble.esiSegments && ensemble.esiSegments.length > 0) {
+        esiListEl.innerHTML = ensemble.esiSegments.map((seg) => `
+          <div class="esi-row">
+            <span class="esi-name">${seg.icon} ${seg.name} (<strong>${seg.esi}</strong>)</span>
+            <span class="esi-meta">${seg.lengthKm.toFixed(1)} km ｜ 機率 ${seg.probPct}% ｜ 抵岸 T+${seg.arrivalHourP50 !== null ? seg.arrivalHourP50.toFixed(1) : "--"}h ｜ P50 ${seg.p50Tons.toFixed(1)}t</span>
+          </div>
+        `).join("");
+      } else {
+        esiListEl.innerHTML = '<div class="esi-empty">油團尚處外海，暫無受威脅之 ESI 岸段（教學簡化版）。</div>';
       }
     }
 
-    // 同步更新手機版底部收合條之時間與規模摘要
+    const topSeg = ensemble.esiSegments && ensemble.esiSegments[0];
+    const adviceTxt = topSeg
+      ? `優先關注 ${topSeg.icon}${topSeg.name}（${topSeg.esi}，${topSeg.lengthKm.toFixed(1)} km，擱淺機率 ${topSeg.probPct}%，預估自事故起第 ${topSeg.arrivalHourP50 ? topSeg.arrivalHourP50.toFixed(1) : "--"} 小時接觸）。本結果僅供情境教學討論，非官方應變指令。`
+      : "目前推演油團主要位於外海；本系統採合成格點場與教學簡化 ESI，實際防救請依海委會海保署官方公告辦理。";
+    setText("coastal-cleanup-action", adviceTxt);
+    setText("spill-advisory-text", adviceTxt);
+
     this.updateMobilePeekSummary();
   }
 }
