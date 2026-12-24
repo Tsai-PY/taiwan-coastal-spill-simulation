@@ -568,7 +568,7 @@
   // --------------------------------------------------------------------------
   // 9. Fay (1971) 初期擴展模型 (S-4: 呈現獨立物理意義，與拉格朗日明確區隔)
   // --------------------------------------------------------------------------
-  function computeFayModel(originLat, originLng, hours, params, grid) {
+  function computeFayModel(originLat, originLng, hours, params, grid, coastApi) {
     const oil = OIL_DATABASE[params.oilType] || OIL_DATABASE.hfo;
     const releasedTons = computeReleasedTons(params.volume, hours, params.releaseMode, params.releaseDurationHours);
     const volM3 = Math.max(0.1, releasedTons / oil.density);
@@ -587,15 +587,20 @@
 
     // 取三階段包絡最小物理直徑（初期重力-慣性 → 重力-黏滯 → 表面張力受限）
     const dEffM = Math.min(dGI, dGV, dST * 1.15);
-    const radiusKm = Math.max(0.12, (dEffM / 2) / 1000);
+    const radiusKm = Math.max(0.18, (dEffM / 2) / 1000);
     const fayAreaKm2 = Math.PI * radiusKm * radiusKm;
 
-    // 僅以背景空間海流 RK4 單點平流（不含風漂移、科氏偏轉、潮汐與系集亂流）
+    // 僅以背景空間海流 RK4 單點平流，並嚴格於海岸線停止（絕不進入陸地）
+    const isLand = coastApi && typeof coastApi.isPointOnLand === "function" ? coastApi.isPointOnLand : () => false;
     const dtH = 0.5;
     const steps = Math.max(1, Math.round(hours / dtH));
     let lat = originLat;
     let lng = originLng;
+    let hitCoast = false;
+    const track = [[lat, lng]];
+
     for (let s = 0; s < steps; s++) {
+      if (hitCoast) break;
       const dtS = dtH * 3600;
       const kmPerLat = 111.32;
       const kmPerLng = 111.32 * Math.cos(lat * DEG_TO_RAD);
@@ -613,14 +618,30 @@
 
       const uRK = (k1.u + 2 * k2.u + 2 * k3.u + k4.u) / 6;
       const vRK = (k1.v + 2 * k2.v + 2 * k3.v + k4.v) / 6;
-      lat += (vRK * dtS) / 1000 / kmPerLat;
-      lng += (uRK * dtS) / 1000 / kmPerLng;
+      const dLatStep = (vRK * dtS) / 1000 / kmPerLat;
+      const dLngStep = (uRK * dtS) / 1000 / kmPerLng;
+
+      // 分段檢查是否觸及海岸線，觸岸立即停止於最後海面位置
+      let safeFrac = 1.0;
+      for (let sub = 1; sub <= 5; sub++) {
+        const f = sub / 5;
+        if (isLand(lng + dLngStep * f, lat + dLatStep * f)) {
+          safeFrac = (sub - 1) / 5;
+          hitCoast = true;
+          break;
+        }
+      }
+      lat += dLatStep * safeFrac;
+      lng += dLngStep * safeFrac;
+      if (s % 2 === 1 || hitCoast) track.push([lat, lng]);
     }
 
     const regime = dEffM === dGI ? "重力—慣性階段" : (dEffM === dGV ? "重力—黏滯階段" : "表面張力—黏滯階段");
     return {
       centerLat: lat,
       centerLng: lng,
+      track,
+      hitCoast,
       radiusKm,
       diameterKm: radiusKm * 2,
       fayAreaKm2,
@@ -732,15 +753,27 @@
       const dxTd = (tdC.u * dtS) / 1000;
       const dyTd = (tdC.v * dtS) / 1000;
 
-      comp.current.dxKm += dxCur; comp.current.dyKm += dyCur;
-      comp.ekman.dxKm   += dxEk;  comp.ekman.dyKm   += dyEk;
-      comp.stokes.dxKm  += dxSt;  comp.stokes.dyKm  += dySt;
-      comp.tide.dxKm    += dxTd;  comp.tide.dyKm    += dyTd;
+      // 中心點嚴格海岸線攔截：分段檢查絕不越過海岸線進入陸地，同時依實際推進比例縮放各分量維持向量和閉合
+      const stepDLng = (dxCur + dxEk + dxSt + dxTd) / kmPerLng;
+      const stepDLat = (dyCur + dyEk + dySt + dyTd) / kmPerLat;
+      let centerSafeFrac = 1.0;
+      for (let sub = 1; sub <= 5; sub++) {
+        const f = sub / 5;
+        if (isLand(cLng + stepDLng * f, cLat + stepDLat * f)) {
+          centerSafeFrac = (sub - 1) / 5;
+          break;
+        }
+      }
 
-      cLng += (dxCur + dxEk + dxSt + dxTd) / kmPerLng;
-      cLat += (dyCur + dyEk + dySt + dyTd) / kmPerLat;
+      comp.current.dxKm += dxCur * centerSafeFrac; comp.current.dyKm += dyCur * centerSafeFrac;
+      comp.ekman.dxKm   += dxEk * centerSafeFrac;  comp.ekman.dyKm   += dyEk * centerSafeFrac;
+      comp.stokes.dxKm  += dxSt * centerSafeFrac;  comp.stokes.dyKm  += dySt * centerSafeFrac;
+      comp.tide.dxKm    += dxTd * centerSafeFrac;  comp.tide.dyKm    += dyTd * centerSafeFrac;
 
-      // 2. 所有已釋放粒子之 RK4 空間內插平流 + 隨機擴散 + 海岸攔截
+      cLng += stepDLng * centerSafeFrac;
+      cLat += stepDLat * centerSafeFrac;
+
+      // 2. 所有已釋放粒子之 RK4 空間內插平流 + 隨機擴散 + 分段海岸攔截（絕不越岸）
       const diffSigmaKm = Math.sqrt(2 * khBase * dtS) / 1000;
       let beachedNow = 0;
       let releasedCount = 0;
@@ -765,19 +798,25 @@
         const uP = ((c1.u + 2 * c2.u + 2 * c3.u + c4.u) / 6) * curMult + (uEk + uSt) * surfaceActive + tdC.u;
         const vP = ((c1.v + 2 * c2.v + 2 * c3.v + c4.v) / 6) * curMult + (vEk + vSt) * surfaceActive + tdC.v;
 
-        const nextLng = lng0 + ((uP * dtS) / 1000 + randGaussian(rng) * diffSigmaKm) / pKmLng;
-        const nextLat = lat0 + ((vP * dtS) / 1000 + randGaussian(rng) * diffSigmaKm) / kmPerLat;
+        const dLngP = ((uP * dtS) / 1000 + randGaussian(rng) * diffSigmaKm) / pKmLng;
+        const dLatP = ((vP * dtS) / 1000 + randGaussian(rng) * diffSigmaKm) / kmPerLat;
+        const midLand = isLand(lng0 + dLngP * 0.5, lat0 + dLatP * 0.5);
+        const endLand = midLand || isLand(lng0 + dLngP, lat0 + dLatP);
 
-        if (isLand(nextLng, nextLat)) {
-          // 擱淺停止於岸際（不進入陸地）
+        if (endLand) {
+          // 擱淺停止於岸際海面側（絕不進入陸地）
+          if (!midLand) {
+            pLng[i] = lng0 + dLngP * 0.5;
+            pLat[i] = lat0 + dLatP * 0.5;
+          }
           pBeached[i] = 1;
           beachedNow++;
           if (firstBeachHour === null) {
             firstBeachHour = tCurH;
           }
         } else {
-          pLat[i] = nextLat;
-          pLng[i] = nextLng;
+          pLat[i] = lat0 + dLatP;
+          pLng[i] = lng0 + dLngP;
         }
       }
 

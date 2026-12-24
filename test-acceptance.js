@@ -221,4 +221,21 @@ test("T20", "孿生實驗 (OSSE) 誤差統計表與免採樣聲明", () => {
   assert.ok(twin.rows[3].centroidErrKm > twin.rows[0].centroidErrKm, "72h 累積誤差應大於 6h 誤差");
 });
 
+// T21: 淡水／三芝外海向岸強風情境 — 拉格朗日與 Fay 模型之漂移中心、軌跡與所有粒子嚴禁進入陸地
+test("T21", "雙模型嚴格海岸線攔截：漂移中心、軌跡與所有粒子皆不進入陸地", () => {
+  const params = {
+    oilType: "hfo", volume: 300, releaseMode: "instant", releaseDurationHours: 25,
+    windSpeed: 14, windDir: 65, windProfile: "constant", releaseDepthM: 0,
+    waterTempC: 21.8, waveHeightM: 1.4, seed: 20261223,
+    incidentDateMs: Date.UTC(2026, 11, 23, 0, 0, 0)
+  };
+  const lag = P.runLagrangianRK4(25.18, 121.32, 24, params, grid12, coastApi, { particleCount: 300 });
+  assert.strictEqual(isPointOnLand(lag.centerLng, lag.centerLat), false, "拉格朗日漂移中心不可進入陸地");
+  for (const pt of lag.particles) {
+    assert.strictEqual(isPointOnLand(pt.lng, pt.lat), false, `拉格朗日粒子 (${pt.lat}, ${pt.lng}) 不可進入陸地`);
+  }
+  const fay = P.computeFayModel(25.18, 121.32, 24, params, grid12, coastApi);
+  assert.strictEqual(isPointOnLand(fay.centerLng, fay.centerLat), false, "Fay 模型漂移中心不可進入陸地");
+});
+
 console.log(`\n🎉 全部 ${passed}/${passed} 項自動化驗收測試通過！`);

@@ -2452,7 +2452,7 @@ class TaiwanTideApp {
       centerLat = lagResult.centerLat;
       centerLng = lagResult.centerLng;
     } else {
-      fayResult = P.computeFayModel(originLat, originLng, hours, params, grid);
+      fayResult = P.computeFayModel(originLat, originLng, hours, params, grid, coastApi);
       weathering = P.calculateWeathering(
         releasedTons,
         hours,
@@ -2478,47 +2478,105 @@ class TaiwanTideApp {
       };
     }
 
+    // 雙重保險：確保漂移中心嚴禁落入陸地
+    if (this.isPointOnLand(centerLng, centerLat)) {
+      [centerLat, centerLng] = this.clampCenterToCoast(originLng, originLat, centerLng, centerLat);
+    }
+
     this.lastSimBundle = { lagResult, fayResult, weathering, ensemble, grid };
 
-    // 4. 繪製油膜、粒子雲、機率等值帶、ESI 岸段與沉船標記 (遵循 U-3 獨立圖層開關)
+    // 4. 繪製嚴格海岸線裁切之三層油膜範圍 (Bonn Agreement C1-3 黃 / C4 橘 / C5 紅)、粒子雲、機率帶與 ESI
+    const slickBearingDeg = isLagrangian && lagResult
+      ? lagResult.displacements.total.dirDeg
+      : (((Math.atan2(localCur.u, localCur.v) * 180) / Math.PI + 360) % 360);
+
+    const drawClippedThreeLayerSlick = (baseMajorKm, baseMinorKm, seedBase) => {
+      const outerPoly = this.generateClippedSlickPolygon(centerLat, centerLng, baseMajorKm, baseMinorKm, slickBearingDeg, seedBase);
+      const midPoly   = this.generateClippedSlickPolygon(centerLat, centerLng, baseMajorKm * 0.64, baseMinorKm * 0.64, slickBearingDeg, seedBase + 11);
+      const corePoly  = this.generateClippedSlickPolygon(centerLat, centerLng, baseMajorKm * 0.34, baseMinorKm * 0.34, slickBearingDeg, seedBase + 23);
+
+      if (outerPoly && outerPoly.coords && outerPoly.coords.length >= 3) {
+        L.polygon(outerPoly.coords, {
+          color: "#eab308",
+          weight: 1.4,
+          dashArray: "4,3",
+          fillColor: "#facc15",
+          fillOpacity: 0.28
+        }).addTo(this.spillLayerGroup);
+      }
+      if (midPoly && midPoly.coords && midPoly.coords.length >= 3) {
+        L.polygon(midPoly.coords, {
+          color: "#ea580c",
+          weight: 1.6,
+          fillColor: "#f97316",
+          fillOpacity: 0.40
+        }).addTo(this.spillLayerGroup);
+      }
+      if (corePoly && corePoly.coords && corePoly.coords.length >= 3) {
+        L.polygon(corePoly.coords, {
+          color: "#dc2626",
+          weight: 1.8,
+          fillColor: "#ef4444",
+          fillOpacity: 0.56
+        }).addTo(this.spillLayerGroup);
+      }
+
+      // 若有接觸海岸線之岸段，以醒目紅色粗線標示沿岸擱淺累計段（僅沿海岸線海側，絕不上陸）
+      const touched = (outerPoly && outerPoly.touchedSegments) || [];
+      for (let i = 0; i < touched.length; i++) {
+        const seg = touched[i];
+        if (!seg || !seg.p1 || !seg.p2) continue;
+        L.polyline([[seg.p1[1], seg.p1[0]], [seg.p2[1], seg.p2[0]]], {
+          color: "#ef4444",
+          weight: 4.5,
+          opacity: 0.92
+        }).addTo(this.spillLayerGroup);
+      }
+    };
+
     if (isLagrangian && lagResult) {
-      // 漂移中心軌跡線
-      if (lagResult.track && lagResult.track.length >= 2) {
-        L.polyline(lagResult.track, {
+      // 漂移中心軌跡線 (所有節點皆位於海面，嚴禁跨越陸地)
+      const seaTrack = (lagResult.track || []).filter((pt) => !this.isPointOnLand(pt[1], pt[0]));
+      if (seaTrack.length >= 2) {
+        L.polyline(seaTrack, {
           color: "#facc15",
           weight: 2.2,
           dashArray: "6,5",
-          opacity: 0.9
+          opacity: 0.92
         }).addTo(this.spillLayerGroup);
       }
 
-      // 機率擴散等值帶 (50% / 90% 雲團包絡，獨立開關)
+      // 計算三層油膜主軸/副軸半徑（以粒子雲尺度與 BAOAC 面積並重，確保清楚可見且 100% 海岸線裁切）
+      const dists = lagResult.particles.map((pt) => P.haversineKm(centerLat, centerLng, pt.lat, pt.lng)).sort((a, b) => a - b);
+      const r50Km = Math.max(0.55, dists[Math.floor(dists.length * 0.50)] || 0.8);
+      const r90Km = Math.max(1.10, dists[Math.floor(dists.length * 0.90)] || 1.5);
+      const areaEqR = Math.sqrt(Math.max(0.25, weathering.baoac.totalKm2) / Math.PI);
+      const majorKm = Math.max(r90Km * 1.18, areaEqR * 1.45);
+      const minorKm = Math.max(r50Km * 0.95, areaEqR * 0.85);
+
+      // 繪製海岸線裁切之三層油膜範圍（連續真油紅 / 不連續真油橘 / 光澤彩虹黃）
+      drawClippedThreeLayerSlick(majorKm, minorKm, params.seed % 1000);
+
+      // 機率擴散等值帶 (90% 外包絡，同樣使用海岸線裁切多邊形，絕不上陸)
       if (this.layerVisibility.prob && lagResult.particles.length >= 10) {
-        const dists = lagResult.particles.map((pt) => P.haversineKm(centerLat, centerLng, pt.lat, pt.lng)).sort((a, b) => a - b);
-        const r50 = Math.max(0.35, dists[Math.floor(dists.length * 0.50)] || 0.5) * 1000;
-        const r90 = Math.max(0.70, dists[Math.floor(dists.length * 0.90)] || 1.0) * 1000;
-        L.circle([centerLat, centerLng], {
-          radius: r90,
-          color: "#facc15",
-          weight: 1.5,
-          dashArray: "4,4",
-          fillColor: "#facc15",
-          fillOpacity: 0.12
-        }).addTo(this.spillLayerGroup);
-        L.circle([centerLat, centerLng], {
-          radius: r50,
-          color: "#f97316",
-          weight: 1.8,
-          fillColor: "#ef4444",
-          fillOpacity: 0.22
-        }).addTo(this.spillLayerGroup);
+        const prob90Poly = this.generateClippedSlickPolygon(centerLat, centerLng, r90Km * 1.35, r90Km * 1.05, slickBearingDeg, 77);
+        if (prob90Poly && prob90Poly.coords && prob90Poly.coords.length >= 3) {
+          L.polygon(prob90Poly.coords, {
+            color: "#38bdf8",
+            weight: 1.5,
+            dashArray: "5,4",
+            fillColor: "#38bdf8",
+            fillOpacity: 0.08
+          }).addTo(this.spillLayerGroup);
+        }
       }
 
-      // 拉格朗日粒子雲 (Canvas 渲染，獨立開關)
+      // 拉格朗日粒子雲 (僅繪製位於海面與岸際海側之粒子，絕不上陸)
       if (this.layerVisibility.particles) {
         const pts = lagResult.particles;
         for (let i = 0; i < pts.length; i += 2) {
           const pt = pts[i];
+          if (this.isPointOnLand(pt.lng, pt.lat)) continue;
           L.circleMarker([pt.lat, pt.lng], {
             renderer: this.particleCanvasRenderer,
             radius: pt.beached ? 3.2 : 2.1,
@@ -2530,19 +2588,18 @@ class TaiwanTideApp {
         }
       }
     } else if (fayResult) {
-      // Fay (1971) 初期圓形重力-慣性/黏滯擴展油膜
-      L.polyline([[originLat, originLng], [centerLat, centerLng]], {
-        color: "#38bdf8",
-        weight: 2,
-        dashArray: "5,5"
-      }).addTo(this.spillLayerGroup);
-      L.circle([centerLat, centerLng], {
-        radius: fayResult.radiusKm * 1000,
-        color: "#f97316",
-        weight: 2,
-        fillColor: "#ef4444",
-        fillOpacity: 0.28
-      }).addTo(this.spillLayerGroup);
+      // Fay (1971) 初期擴展模型：海面軌跡 + 嚴格海岸線裁切之三層油膜範圍（絕不越岸）
+      const seaTrack = (fayResult.track || [[originLat, originLng], [centerLat, centerLng]]).filter((pt) => !this.isPointOnLand(pt[1], pt[0]));
+      if (seaTrack.length >= 2) {
+        L.polyline(seaTrack, {
+          color: "#38bdf8",
+          weight: 2.2,
+          dashArray: "5,5",
+          opacity: 0.92
+        }).addTo(this.spillLayerGroup);
+      }
+      const fayR = Math.max(0.5, fayResult.radiusKm);
+      drawClippedThreeLayerSlick(fayR * 1.25, fayR * 0.95, 31);
     }
 
     // ESI 敏感岸段標記 (獨立開關 U-3 / S-6)
