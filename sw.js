@@ -3,7 +3,7 @@
 // 快取核心 App Shell 靜態資源以提升啟動速度並支援離線操作
 // ============================================================================
 
-const CACHE_NAME = 'tw-spill-sim-pwa-v5';
+const CACHE_NAME = 'tw-spill-sim-pwa-v6';
 
 const APP_SHELL_ASSETS = [
   './',
