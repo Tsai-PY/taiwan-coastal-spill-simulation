@@ -1542,13 +1542,13 @@ body {
 /* 經緯度精確座標手動輸入列 (淡黃色背景) */
 .spill-coords-input-group {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 6px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px 5px;
   align-items: flex-end;
   background: linear-gradient(135deg, #fefce8, #fef08a);
   border: 1.5px solid #facc15;
   border-radius: var(--radius-md);
-  padding: 6px 8px;
+  padding: 5px 6px;
 }
 
 .coords-input-item {
@@ -1559,12 +1559,15 @@ body {
 }
 
 .coords-input-item label {
-  font-size: 0.64rem;
+  font-size: 0.58rem;
   font-weight: 700;
   color: #854d0e;
   display: flex;
   align-items: center;
-  gap: 3px;
+  gap: 2px;
+  white-space: nowrap;
+  letter-spacing: -0.02em;
+  line-height: 1.2;
 }
 
 .coords-input-item input {
@@ -1594,14 +1597,15 @@ body {
 }
 
 .coords-group-title {
-  grid-column: 1 / -1;
-  font-size: 0.72rem;
+  font-size: 0.66rem;
   font-weight: 700;
   color: #713f12;
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 3px;
   line-height: 1.2;
+  white-space: nowrap;
+  letter-spacing: -0.02em;
 }
 
 .btn-coords-apply {
@@ -2857,15 +2861,15 @@ body {
   }
 
   .coords-group-title {
-  grid-column: 1 / -1;
-  font-size: 0.72rem;
-  font-weight: 700;
-  color: #7dd3fc;
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  line-height: 1.2;
-}
+    font-size: 0.68rem;
+    font-weight: 700;
+    color: #713f12;
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    line-height: 1.2;
+    white-space: nowrap;
+  }
 
 .btn-coords-apply {
     grid-column: span 2;
@@ -3158,17 +3162,21 @@ button,
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 6px;
+  flex-wrap: nowrap;
+  gap: 4px;
 }
 
 .btn-apply-coords {
-  padding: 4px 10px;
+  padding: 3px 7px;
   border-radius: 6px;
   border: 1px solid #0284c7;
   background: linear-gradient(135deg, #0284c7, #0ea5e9);
   color: #ffffff;
-  font-size: 0.72rem;
+  font-size: 0.65rem;
   font-weight: 700;
+  line-height: 1.2;
+  white-space: nowrap;
+  flex-shrink: 0;
   cursor: pointer;
 }
 
