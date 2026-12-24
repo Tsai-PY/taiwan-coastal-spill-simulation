@@ -103,7 +103,10 @@ class TaiwanTideApp {
     };
     this.pendingLandSnap = null;
     this.cachedCurrentGrid = null;
+    this.fastIsPointOnLand = null;
+    this.lastSimKey = null;
     this.lastSimBundle = null;
+    this.simUpdateRaf = null;
     this.portLayerGroup = null;
     this.spillLayerGroup = null;
     this.particleCanvasRenderer = null;
@@ -555,12 +558,16 @@ class TaiwanTideApp {
       btnTwinExp.addEventListener("click", () => this.runTwinExperimentUI());
     }
 
-    // 時間軸滑桿 (0-72小時)
+    // 時間軸滑桿 (0-72小時) - 使用 requestAnimationFrame 節流避免快速拖曳凍結瀏覽器
     const hoursSlider = document.getElementById("spill-hours-slider");
     if (hoursSlider) {
       hoursSlider.addEventListener("input", (e) => {
         this.stopSpillPlay();
-        this.setSpillHours(Number(e.target.value));
+        const h = Math.max(1, Math.min(72, Number(e.target.value)));
+        this.spillSim.hours = h;
+        const hoursDisplay = document.getElementById("spill-hours-display");
+        if (hoursDisplay) hoursDisplay.textContent = `${h} 小時`;
+        this.scheduleSpillUpdate();
       });
     }
 
@@ -1245,6 +1252,8 @@ class TaiwanTideApp {
    */
   initCoastlineData() {
     this.coastSegments = [];
+    this.coastSegments = [];
+    this.landPolygons = [];
     if (typeof TAIWAN_GEOJSON === "undefined" || !TAIWAN_GEOJSON.features) return;
 
     const rawEdges = [];
@@ -1260,6 +1269,15 @@ class TaiwanTideApp {
       }
 
       rings.forEach((ring) => {
+        let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+        for (let i = 0; i < ring.length; i++) {
+          const rx = ring[i][0], ry = ring[i][1];
+          if (rx < minX) minX = rx;
+          if (rx > maxX) maxX = rx;
+          if (ry < minY) minY = ry;
+          if (ry > maxY) maxY = ry;
+        }
+        this.landPolygons.push({ ring, minX, maxX, minY, maxY });
         for (let i = 0; i < ring.length - 1; i++) {
           const p1 = [Math.round(ring[i][0] * 100000) / 100000, Math.round(ring[i][1] * 100000) / 100000];
           const p2 = [Math.round(ring[i + 1][0] * 100000) / 100000, Math.round(ring[i + 1][1] * 100000) / 100000];
@@ -1302,34 +1320,27 @@ class TaiwanTideApp {
   }
 
   /**
-   * 判定座標是否位於臺灣陸地內部 (Point-in-Polygon 射線交叉檢驗)
+   * 判定座標是否位於臺灣陸地內部 (包圍盒快篩 + Point-in-Polygon 射線交叉檢驗)
    */
   isPointOnLand(lng, lat) {
-    if (lng < 119.8 || lng > 122.2 || lat < 21.7 || lat > 25.5) return false;
-    if (typeof TAIWAN_GEOJSON === "undefined" || !TAIWAN_GEOJSON.features) return false;
+    if (lng < 119.3 || lng > 122.2 || lat < 21.7 || lat > 25.55) return false;
+    const polys = this.landPolygons;
+    if (!polys || polys.length === 0) return false;
 
-    const pointInRing = (x, y, ring) => {
+    for (let k = 0; k < polys.length; k++) {
+      const p = polys[k];
+      if (lng < p.minX || lng > p.maxX || lat < p.minY || lat > p.maxY) continue;
+      const ring = p.ring;
       let inside = false;
       const n = ring.length;
       for (let i = 0, j = n - 1; i < n; j = i++) {
         const xi = ring[i][0], yi = ring[i][1];
         const xj = ring[j][0], yj = ring[j][1];
-        const intersect = ((yi > y) !== (yj > y)) && (x < ((xj - xi) * (y - yi)) / (yj - yi) + xi);
-        if (intersect) inside = !inside;
-      }
-      return inside;
-    };
-
-    for (let f = 0; f < TAIWAN_GEOJSON.features.length; f++) {
-      const geom = TAIWAN_GEOJSON.features[f].geometry;
-      if (!geom) continue;
-      if (geom.type === "MultiPolygon") {
-        for (let p = 0; p < geom.coordinates.length; p++) {
-          if (pointInRing(lng, lat, geom.coordinates[p][0])) return true;
+        if (((yi > lat) !== (yj > lat)) && (lng < ((xj - xi) * (lat - yi)) / (yj - yi) + xi)) {
+          inside = !inside;
         }
-      } else if (geom.type === "Polygon") {
-        if (pointInRing(lng, lat, geom.coordinates[0])) return true;
       }
+      if (inside) return true;
     }
     return false;
   }
@@ -2352,10 +2363,22 @@ class TaiwanTideApp {
   /**
    * 核心海污模擬推算與視覺化更新渲染 (支援「菲氏擴散模型」與「拉格朗日粒子追蹤」雙模型切換)
    */
+  scheduleSpillUpdate() {
+    if (this.simUpdateRaf) cancelAnimationFrame(this.simUpdateRaf);
+    this.simUpdateRaf = requestAnimationFrame(() => {
+      this.simUpdateRaf = null;
+      this.updateSpillSimulation();
+    });
+  }
+
   updateSpillSimulation() {
     if (!this.spillSim.isOpen || !this.spillLayerGroup || !window.SpillPhysics) return;
 
     const P = window.SpillPhysics;
+    if (!this.fastIsPointOnLand) {
+      this.fastIsPointOnLand = P.createFastLandChecker((lng, lat) => this.isPointOnLand(lng, lat));
+    }
+    const fastLand = this.fastIsPointOnLand;
     const [originLat, originLng] = this.spillSim.origin;
     const hours = this.spillSim.hours;
 
@@ -2387,7 +2410,7 @@ class TaiwanTideApp {
     const incidentMonth = new Date(startMs).getMonth() + 1;
 
     if (!this.cachedCurrentGrid || this.cachedCurrentGrid.meta.month !== incidentMonth) {
-      this.cachedCurrentGrid = P.buildSpatialCurrentGrid(incidentMonth, (lng, lat) => this.isPointOnLand(lng, lat));
+      this.cachedCurrentGrid = P.buildSpatialCurrentGrid(incidentMonth, fastLand);
     }
     const grid = this.cachedCurrentGrid;
     const simDate = new Date(startMs + hours * 3600000);
@@ -2396,7 +2419,7 @@ class TaiwanTideApp {
     if (this.layerVisibility.currents) {
       for (let lat = 21.6; lat <= 25.6; lat += 0.45) {
         for (let lng = 119.4; lng <= 122.4; lng += 0.45) {
-          if (this.isPointOnLand(lng, lat)) continue;
+          if (fastLand(lng, lat)) continue;
           const cur = P.sampleCurrentGrid(lat, lng, grid);
           const spd = Math.hypot(cur.u, cur.v);
           if (spd < 0.08) continue;
@@ -2416,15 +2439,23 @@ class TaiwanTideApp {
       }
     }
 
-    // 3. 執行物理模型運算 (拉格朗日 RK4 + 50 組一致化系集 vs Fay 1971 初期擴展)
+    // 3. 執行物理模型運算 (帶快取：僅切換圖層開關時直接重用結果，不重算 50 組系集)
     const isLagrangian = this.spillSim.model === "lagrangian";
     const params = Object.assign({}, this.spillSim, { incidentDateMs: startMs });
-    const coastApi = { isPointOnLand: (lng, lat) => this.isPointOnLand(lng, lat) };
+    const coastApi = { isPointOnLand: fastLand };
 
     const releasedTons = P.computeReleasedTons(params.volume, hours, params.releaseMode, params.releaseDurationHours);
     const windNow = P.computeWindAtHour(params.windSpeed, params.windDir, hours, params.windProfile);
     const localCur = P.sampleCurrentGrid(originLat, originLng, grid);
     const localTide = P.computeTideVelocity(originLat, originLng, simDate);
+
+    const simKey = [
+      originLat.toFixed(4), originLng.toFixed(4), params.model, hours,
+      params.volume, params.oilType, params.windSpeed, params.windDir,
+      params.windProfile, params.releaseDepthM, params.releaseMode,
+      params.releaseDurationHours, params.waterTempC, params.waveHeightM,
+      params.incidentDateIso, params.seed
+    ].join("|");
 
     let centerLat = originLat;
     let centerLng = originLng;
@@ -2433,10 +2464,17 @@ class TaiwanTideApp {
     let ensemble = null;
     let weathering = null;
 
-    if (isLagrangian) {
+    if (this.lastSimKey === simKey && this.lastSimBundle) {
+      lagResult = this.lastSimBundle.lagResult;
+      fayResult = this.lastSimBundle.fayResult;
+      weathering = this.lastSimBundle.weathering;
+      ensemble = this.lastSimBundle.ensemble;
+      centerLat = isLagrangian && lagResult ? lagResult.centerLat : (fayResult ? fayResult.centerLat : originLat);
+      centerLng = isLagrangian && lagResult ? lagResult.centerLng : (fayResult ? fayResult.centerLng : originLng);
+    } else if (isLagrangian) {
       lagResult = P.runLagrangianRK4(originLat, originLng, hours, params, grid, coastApi, {
         particleCount: 1000,
-        dtHours: 0.5,
+        dtHours: Math.max(0.5, hours / 48),
         seed: params.seed
       });
       ensemble = P.runEnsemble50(originLat, originLng, hours, params, grid, coastApi, this.sensitiveCoastalZones);
@@ -2479,10 +2517,11 @@ class TaiwanTideApp {
     }
 
     // 雙重保險：確保漂移中心嚴禁落入陸地
-    if (this.isPointOnLand(centerLng, centerLat)) {
+    if (fastLand(centerLng, centerLat)) {
       [centerLat, centerLng] = this.clampCenterToCoast(originLng, originLat, centerLng, centerLat);
     }
 
+    this.lastSimKey = simKey;
     this.lastSimBundle = { lagResult, fayResult, weathering, ensemble, grid };
 
     // 4. 繪製嚴格海岸線裁切之三層油膜範圍 (Bonn Agreement C1-3 黃 / C4 橘 / C5 紅)、粒子雲、機率帶與 ESI
@@ -2571,12 +2610,13 @@ class TaiwanTideApp {
         }
       }
 
-      // 拉格朗日粒子雲 (僅繪製位於海面與岸際海側之粒子，絕不上陸)
+      // 拉格朗日粒子雲 (僅繪製位於海面與岸際海側之粒子，最多抽樣 250 顆維持極速渲染)
       if (this.layerVisibility.particles) {
         const pts = lagResult.particles;
-        for (let i = 0; i < pts.length; i += 2) {
+        const pStride = Math.max(1, Math.floor(pts.length / 250));
+        for (let i = 0; i < pts.length; i += pStride) {
           const pt = pts[i];
-          if (this.isPointOnLand(pt.lng, pt.lat)) continue;
+          if (fastLand(pt.lng, pt.lat)) continue;
           L.circleMarker([pt.lat, pt.lng], {
             renderer: this.particleCanvasRenderer,
             radius: pt.beached ? 3.2 : 2.1,
