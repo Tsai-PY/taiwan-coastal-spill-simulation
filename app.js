@@ -2491,12 +2491,12 @@ class TaiwanTideApp {
       : (((Math.atan2(localCur.u, localCur.v) * 180) / Math.PI + 360) % 360);
 
     const drawClippedThreeLayerSlick = (baseMajorKm, baseMinorKm, seedBase) => {
-      const outerPoly = this.generateClippedSlickPolygon(centerLat, centerLng, baseMajorKm, baseMinorKm, slickBearingDeg, seedBase);
-      const midPoly   = this.generateClippedSlickPolygon(centerLat, centerLng, baseMajorKm * 0.64, baseMinorKm * 0.64, slickBearingDeg, seedBase + 11);
-      const corePoly  = this.generateClippedSlickPolygon(centerLat, centerLng, baseMajorKm * 0.34, baseMinorKm * 0.34, slickBearingDeg, seedBase + 23);
+      const outerPoly = this.generateClippedSlickPolygon(centerLat, centerLng, baseMajorKm * 2, baseMinorKm * 2, slickBearingDeg, seedBase);
+      const midPoly   = this.generateClippedSlickPolygon(centerLat, centerLng, baseMajorKm * 1.28, baseMinorKm * 1.28, slickBearingDeg, seedBase + 11);
+      const corePoly  = this.generateClippedSlickPolygon(centerLat, centerLng, baseMajorKm * 0.68, baseMinorKm * 0.68, slickBearingDeg, seedBase + 23);
 
-      if (outerPoly && outerPoly.coords && outerPoly.coords.length >= 3) {
-        L.polygon(outerPoly.coords, {
+      if (outerPoly && outerPoly.pts && outerPoly.pts.length >= 3) {
+        L.polygon(outerPoly.pts, {
           color: "#eab308",
           weight: 1.4,
           dashArray: "4,3",
@@ -2504,20 +2504,20 @@ class TaiwanTideApp {
           fillOpacity: 0.28
         }).addTo(this.spillLayerGroup);
       }
-      if (midPoly && midPoly.coords && midPoly.coords.length >= 3) {
-        L.polygon(midPoly.coords, {
+      if (midPoly && midPoly.pts && midPoly.pts.length >= 3) {
+        L.polygon(midPoly.pts, {
           color: "#ea580c",
           weight: 1.6,
           fillColor: "#f97316",
-          fillOpacity: 0.40
+          fillOpacity: 0.42
         }).addTo(this.spillLayerGroup);
       }
-      if (corePoly && corePoly.coords && corePoly.coords.length >= 3) {
-        L.polygon(corePoly.coords, {
+      if (corePoly && corePoly.pts && corePoly.pts.length >= 3) {
+        L.polygon(corePoly.pts, {
           color: "#dc2626",
           weight: 1.8,
           fillColor: "#ef4444",
-          fillOpacity: 0.56
+          fillOpacity: 0.58
         }).addTo(this.spillLayerGroup);
       }
 
@@ -2551,7 +2551,7 @@ class TaiwanTideApp {
       const r50Km = Math.max(0.55, dists[Math.floor(dists.length * 0.50)] || 0.8);
       const r90Km = Math.max(1.10, dists[Math.floor(dists.length * 0.90)] || 1.5);
       const areaEqR = Math.sqrt(Math.max(0.25, weathering.baoac.totalKm2) / Math.PI);
-      const majorKm = Math.max(r90Km * 1.18, areaEqR * 1.45);
+      const majorKm = Math.max(r90Km * 1.15, areaEqR * 1.35);
       const minorKm = Math.max(r50Km * 0.95, areaEqR * 0.85);
 
       // 繪製海岸線裁切之三層油膜範圍（連續真油紅 / 不連續真油橘 / 光澤彩虹黃）
@@ -2559,9 +2559,9 @@ class TaiwanTideApp {
 
       // 機率擴散等值帶 (90% 外包絡，同樣使用海岸線裁切多邊形，絕不上陸)
       if (this.layerVisibility.prob && lagResult.particles.length >= 10) {
-        const prob90Poly = this.generateClippedSlickPolygon(centerLat, centerLng, r90Km * 1.35, r90Km * 1.05, slickBearingDeg, 77);
-        if (prob90Poly && prob90Poly.coords && prob90Poly.coords.length >= 3) {
-          L.polygon(prob90Poly.coords, {
+        const prob90Poly = this.generateClippedSlickPolygon(centerLat, centerLng, r90Km * 2.6, r90Km * 2.0, slickBearingDeg, 77);
+        if (prob90Poly && prob90Poly.pts && prob90Poly.pts.length >= 3) {
+          L.polygon(prob90Poly.pts, {
             color: "#38bdf8",
             weight: 1.5,
             dashArray: "5,4",
